@@ -75,8 +75,8 @@ interface AccountSaveData {
   autoSellRare: boolean;
 }
 
-const ACCOUNTS_KEY = 'stickman_raid_accounts_v8';
-const ACTIVE_ACC_KEY = 'stickman_raid_active_acc_v8';
+const ACCOUNTS_KEY = 'stickman_raid_accounts_v9';
+const ACTIVE_ACC_KEY = 'stickman_raid_active_acc_v9';
 const ACCOUNT_NAMES = ['Аккаунт 1', 'Аккаунт 2', 'Аккаунт 3'];
 
 const createDefaultAccountData = (): AccountSaveData => {
@@ -174,6 +174,7 @@ export default function App() {
     initialLoad.presets
   );
   const teamIds = teamPresets[activePresetIdx] || [];
+  const [inspectedHeroId, setInspectedHeroId] = useState<string | null>(null);
 
   const [artifacts, setArtifacts] = useState<Artifact[]>(() => initialLoad.cur.artifacts);
   const [selectedHeroForGear, setSelectedHeroForGear] = useState<string>(
@@ -1193,6 +1194,143 @@ export default function App() {
     }, Math.max(160, 320 / speedMult));
   };
 
+  const inspectedHeroObj = inspectedHeroId
+    ? roster.find((h) => h.instanceId === inspectedHeroId) || null
+    : null;
+  const inspectedHeroFull = inspectedHeroObj
+    ? getHeroFullStats(inspectedHeroObj, artifacts)
+    : null;
+
+  const renderInspectModal = () => {
+    if (!inspectedHeroObj || !inspectedHeroFull) return null;
+    const rInfo = RARITY_LABELS[inspectedHeroFull.tpl.rarity];
+    return (
+      <div
+        onClick={() => setInspectedHeroId(null)}
+        style={{
+          position: 'fixed',
+          inset: 0,
+          background: 'rgba(9, 13, 22, 0.88)',
+          zIndex: 60,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 12
+        }}
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            width: '100%',
+            maxWidth: 520,
+            maxHeight: '88dvh',
+            overflowY: 'auto',
+            background: '#0f172a',
+            border: `1.5px solid ${rInfo.color}`,
+            borderRadius: 12,
+            padding: 12,
+            color: '#f8fafc',
+            fontSize: 10
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <Stickman
+                miniModel={inspectedHeroFull.tpl.model}
+                miniColor={rInfo.color}
+                miniRarity={inspectedHeroFull.tpl.rarity}
+                miniAffinity={inspectedHeroFull.tpl.affinity}
+                visualSeed={inspectedHeroFull.tpl.visualSeed}
+              />
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 900, color: rInfo.color }}>
+                  {inspectedHeroFull.tpl.name} {'★'.repeat(inspectedHeroObj.rank)}
+                </div>
+                <div style={{ color: '#94a3b8' }}>
+                  Ур.{inspectedHeroObj.level}/{MAX_HERO_LEVEL} • {inspectedHeroFull.tpl.role} •{' '}
+                  {inspectedHeroFull.tpl.auraLabel}
+                </div>
+              </div>
+            </div>
+            <button
+              onClick={() => setInspectedHeroId(null)}
+              style={{
+                background: '#1e293b',
+                color: '#fbbf24',
+                border: '1px solid #334155',
+                borderRadius: 6,
+                padding: '3px 8px',
+                fontWeight: 900
+              }}
+            >
+              ✕
+            </button>
+          </div>
+
+          <div
+            style={{
+              background: '#090d16',
+              border: '1px solid #1e293b',
+              borderRadius: 8,
+              padding: 8,
+              marginBottom: 8,
+              display: 'grid',
+              gridTemplateColumns: 'repeat(3, 1fr)',
+              gap: 4
+            }}
+          >
+            <div>HP: <b>{inspectedHeroFull.maxHp}</b></div>
+            <div>ATK: <b>{inspectedHeroFull.atk}</b></div>
+            <div>DEF: <b>{inspectedHeroFull.def}</b></div>
+            <div>SPD: <b>{inspectedHeroFull.spd}</b></div>
+            <div>Крит: <b>{inspectedHeroFull.critRate}% / {inspectedHeroFull.critDmg}%</b></div>
+            <div>Метк / Сопр: <b>{inspectedHeroFull.acc} / {inspectedHeroFull.res}</b></div>
+            <div>Пробой: <b>{inspectedHeroFull.armorPen}%</b></div>
+            <div>Яды: <b>+{inspectedHeroFull.poisonPower}%</b></div>
+            <div>Боссы: <b>+{inspectedHeroFull.bossBonus}%</b></div>
+          </div>
+
+          <div style={{ fontWeight: 900, color: '#fbbf24', marginBottom: 4 }}>Навыки и пассивка</div>
+          <div style={{ background: '#090d16', borderRadius: 8, padding: 7, marginBottom: 8 }}>
+            <div style={{ color: '#fde047', fontWeight: 800 }}>
+              Пасс ({inspectedHeroFull.tpl.passiveName}): {inspectedHeroFull.tpl.passiveHint}
+            </div>
+            {inspectedHeroFull.tpl.skills.map((sItem, i) => (
+              <div key={sItem.id} style={{ marginTop: 3, color: '#cbd5e1' }}>
+                <b>A{i + 1} «{sItem.name}»</b> ({sItem.effectHint}) — {sItem.description}
+              </div>
+            ))}
+          </div>
+
+          <div style={{ fontWeight: 900, color: '#4ade80', marginBottom: 4 }}>
+            Надето предметов ({inspectedHeroFull.equipped.length}/7)
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+            {inspectedHeroFull.equipped.length === 0 ? (
+              <span style={{ color: '#94a3b8' }}>Слоты пока пусты</span>
+            ) : (
+              inspectedHeroFull.equipped.map((eq) => (
+                <span
+                  key={eq.id}
+                  style={{
+                    background: '#090d16',
+                    border: `1px solid ${ITEM_RARITY_INFO[eq.rarity].color}`,
+                    borderRadius: 6,
+                    padding: '2px 6px',
+                    fontSize: 9,
+                    color: ITEM_RARITY_INFO[eq.rarity].color
+                  }}
+                >
+                  {eq.name} +{eq.level}
+                </span>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   if (screen === 'BACKUP') {
     const currentSnapshot = JSON.stringify(getCurrentSnapshot());
 
@@ -1361,6 +1499,7 @@ export default function App() {
           overflow: 'hidden'
         }}
       >
+        {renderInspectModal()}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button
@@ -1382,6 +1521,20 @@ export default function App() {
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+            <button
+              onClick={() => setInspectedHeroId(targetHero.instanceId)}
+              style={{
+                background: '#1e293b',
+                color: '#fde047',
+                border: '1px solid #334155',
+                borderRadius: 7,
+                padding: '3px 7px',
+                fontSize: 9,
+                fontWeight: 900
+              }}
+            >
+              Осмотр
+            </button>
             <button
               onClick={() => setAutoSellRare(!autoSellRare)}
               style={{
@@ -1579,7 +1732,7 @@ export default function App() {
                   fontWeight: 800
                 }}
               >
-                {GEAR_SLOT_LABELS[sl]}
+                {GEAR_SLOT_LABELS[sl].split(' ')[0]}
               </button>
             ))}
           </div>
@@ -1716,11 +1869,16 @@ export default function App() {
 
   if (screen === 'MENU') {
     const teamHeroes = roster.filter((h) => teamIds.includes(h.instanceId)).slice(0, 4);
-    const leaderFull = teamHeroes[0] ? getHeroFullStats(teamHeroes[0], artifacts) : null;
-    const activeTeamNames = teamHeroes.map((h) => {
-      const s = getHeroFullStats(h, artifacts);
-      return `${s.tpl.name} (${h.level} ур.)`;
-    });
+    const teamStatsList = teamHeroes.map((h) => getHeroFullStats(h, artifacts));
+    const leaderFull = teamStatsList[0] || null;
+    const totalMissingSlots = teamStatsList.reduce((acc, item) => acc + item.missingSlotsCount, 0);
+    const totalIncompleteSets = teamStatsList.reduce(
+      (acc, item) => acc + item.incompleteSetsCount,
+      0
+    );
+    const activeTeamNames = teamStatsList.map(
+      (s, i) => `${s.tpl.name} (${teamHeroes[i].level} ур.)`
+    );
 
     const curBossProf = BOSS_PROFILES.find((b) => b.id === selectedBoss) || BOSS_PROFILES[0];
 
@@ -1741,6 +1899,7 @@ export default function App() {
           overflow: 'hidden'
         }}
       >
+        {renderInspectModal()}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
@@ -1795,6 +1954,22 @@ export default function App() {
               >
                 Контракт ({contractsDone})
               </button>
+              {leaderFull && (
+                <button
+                  onClick={() => setInspectedHeroId(teamHeroes[0].instanceId)}
+                  style={{
+                    background: '#1e293b',
+                    color: '#fde047',
+                    border: '1px solid #334155',
+                    borderRadius: 5,
+                    padding: '1px 6px',
+                    fontSize: 8,
+                    fontWeight: 900
+                  }}
+                >
+                  Осмотр лидера
+                </button>
+              )}
             </div>
             <div
               style={{
@@ -1807,6 +1982,11 @@ export default function App() {
             >
               {leaderFull ? `${leaderFull.tpl.auraLabel} • ` : ''}
               Пачка {activePresetIdx + 1} ({activeTeamNames.length}/4): {activeTeamNames.join(', ')}
+              {(totalMissingSlots > 0 || totalIncompleteSets > 0) && (
+                <span style={{ color: '#fbbf24' }}>
+                  {' '}• Пустых слотов: {totalMissingSlots}, неполных сетов: {totalIncompleteSets}
+                </span>
+              )}
             </div>
           </div>
           <div style={{ display: 'flex', gap: 5, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
@@ -2048,7 +2228,7 @@ export default function App() {
         </div>
 
         <div style={{ fontSize: 9, color: '#64748b', textAlign: 'center' }}>
-          50 сетов • 7 слотов (вкл. Кольцо, Амулет, Знамя) • Шансы осколков: 10% / 1% / 0.1% / 0.01%
+          300 уникальных моделей • 50 сетов • 7 слотов • Мифики (+25% по &lt;40% HP) • Быстрый фарм
         </div>
       </div>
     );
@@ -2079,6 +2259,7 @@ export default function App() {
           overflow: 'hidden'
         }}
       >
+        {renderInspectModal()}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 5 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button
@@ -2226,6 +2407,7 @@ export default function App() {
                     miniColor={rarityInfo.color}
                     miniRarity={stats.tpl.rarity}
                     miniAffinity={stats.tpl.affinity}
+                    visualSeed={stats.tpl.visualSeed}
                   />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
@@ -2249,7 +2431,7 @@ export default function App() {
                       </span>
                     </div>
                     <div style={{ fontSize: 9, color: '#94a3b8' }}>
-                      {stats.tpl.role} • Книги +{h.skillBooks || 0}/8 • {stats.tpl.auraLabel}
+                      {stats.tpl.role} • Слот {stats.equipped.length}/7 • Книги +{h.skillBooks || 0}/8
                     </div>
                     <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 1 }}>
                       HP {stats.maxHp} • ATK {stats.atk} • DEF {stats.def} • SPD {stats.spd} • Пробой {stats.armorPen}%
@@ -2274,6 +2456,20 @@ export default function App() {
                     }}
                   >
                     {inTeam ? 'В пачке ✓' : 'В пачку'}
+                  </button>
+                  <button
+                    onClick={() => setInspectedHeroId(h.instanceId)}
+                    style={{
+                      background: '#0f172a',
+                      color: '#fde047',
+                      border: '1px solid #334155',
+                      borderRadius: 7,
+                      padding: '3px 6px',
+                      fontSize: 9,
+                      fontWeight: 800
+                    }}
+                  >
+                    Осмотр
                   </button>
                   <button
                     onClick={() => cycleAutoPriority(h.instanceId)}
@@ -2711,7 +2907,7 @@ export default function App() {
                   </span>
                 ))}
             </div>
-            <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
+            <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
               <button
                 onClick={() =>
                   startBattle(
@@ -2725,7 +2921,7 @@ export default function App() {
                   color: '#090d16',
                   border: 'none',
                   borderRadius: 9,
-                  padding: '8px 18px',
+                  padding: '8px 16px',
                   fontWeight: 900,
                   fontSize: 12
                 }}
@@ -2735,6 +2931,35 @@ export default function App() {
                   : mode === 'TOWER' && winner === 'PLAYER'
                   ? `Этаж ${towerFloor}`
                   : 'Ещё раз'}
+              </button>
+              <button
+                onClick={() => {
+                  setIsAuto(true);
+                  startBattle(
+                    mode,
+                    mode === 'CAMPAIGN' && winner === 'PLAYER'
+                      ? Math.max(1, stage - 1)
+                      : mode === 'TOWER' && winner === 'PLAYER'
+                      ? Math.max(1, towerFloor - 1)
+                      : mode === 'BOSS_SELECT'
+                      ? bossTier
+                      : mode === 'TOWER'
+                      ? towerFloor
+                      : stage,
+                    1
+                  );
+                }}
+                style={{
+                  background: '#38bdf8',
+                  color: '#090d16',
+                  border: 'none',
+                  borderRadius: 9,
+                  padding: '8px 14px',
+                  fontWeight: 900,
+                  fontSize: 12
+                }}
+              >
+                Авто-повтор
               </button>
               <button
                 onClick={() => {
