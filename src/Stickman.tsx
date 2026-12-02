@@ -19,11 +19,27 @@ interface Props {
 
 const BADGE_INFO: Record<EffectType, { label: string; color: string }> = {
   DEF_DOWN: { label: '-DEF', color: '#dc2626' },
-  ATK_UP: { label: '+ATK', color: '#16a34a' },
+  ATK_DOWN: { label: '-ATK', color: '#b91c1c' },
+  SPD_DOWN: { label: '-SPD', color: '#991b1b' },
+  WEAKEN: { label: 'СЛАБ', color: '#e11d48' },
   POISON: { label: 'ЯД', color: '#65a30d' },
+  HP_BURN: { label: 'ОЖОГ', color: '#ea580c' },
+  LEECH: { label: 'ПАРАЗИТ', color: '#be123c' },
   STUN: { label: 'СТАН', color: '#d97706' },
+  FREEZE: { label: 'ЛЁД', color: '#0284c7' },
+  PROVOKE: { label: 'ПРОВОК', color: '#c2410c' },
+  BLOCK_BUFFS: { label: 'БЛ.БАФ', color: '#7f1d1d' },
+  HEAL_REDUCTION: { label: '-ХИЛ', color: '#9f1239' },
+  ATK_UP: { label: '+ATK', color: '#16a34a' },
+  DEF_UP: { label: '+DEF', color: '#15803d' },
   SPD_UP: { label: '+SPD', color: '#0284c7' },
-  SHIELD: { label: 'ЩИТ', color: '#ea580c' }
+  CRIT_UP: { label: '+КРИТ', color: '#0d9488' },
+  SHIELD: { label: 'ЩИТ', color: '#d97706' },
+  BLOCK_DAMAGE: { label: 'БЛОК', color: '#2563eb' },
+  UNKILLABLE: { label: 'БЕССМ', color: '#7c3aed' },
+  COUNTERATTACK: { label: 'КОНТР', color: '#ca8a04' },
+  REVIVE_ON_DEATH: { label: 'ВОЗРОЖ', color: '#059669' },
+  CONTINUOUS_HEAL: { label: 'РЕГЕН', color: '#10b981' }
 };
 
 const AFF_GLYPH: Record<Affinity, { mark: string; col: string }> = {
@@ -59,7 +75,7 @@ interface UniqueFigureProps {
   hasStun?: boolean;
   slashActive?: boolean;
   isAttacking?: boolean;
-  isVulnerable?: boolean;
+  isBoss?: boolean;
 }
 
 const UniqueStickFigure: React.FC<UniqueFigureProps> = ({
@@ -75,7 +91,7 @@ const UniqueStickFigure: React.FC<UniqueFigureProps> = ({
   hasStun = false,
   slashActive = false,
   isAttacking = false,
-  isVulnerable = false
+  isBoss = false
 }) => {
   const s = Math.abs(seed);
   const headStyle = s % 6;
@@ -102,34 +118,18 @@ const UniqueStickFigure: React.FC<UniqueFigureProps> = ({
         rx="33"
         ry="37"
         fill="none"
-        stroke={isVulnerable ? '#facc15' : color}
-        strokeWidth={isVulnerable ? '2.2' : '1.15'}
+        stroke={isBoss ? '#fbbf24' : color}
+        strokeWidth={isBoss ? '2' : '1.15'}
         strokeDasharray="4 4"
-        opacity={isVulnerable ? '0.82' : '0.3'}
+        opacity={isBoss ? '0.65' : '0.3'}
       />
 
-      {backStyle === 1 && (
-        <polygon points="48,40 16,54 26,84 50,68" fill={color} opacity="0.28" />
-      )}
-      {backStyle === 2 && (
-        <path
-          d="M46 44 L14 26 L24 48 L12 58 L46 60"
-          fill={accentCol}
-          opacity="0.28"
-        />
-      )}
+      {backStyle === 1 && <polygon points="48,40 16,54 26,84 50,68" fill={color} opacity="0.28" />}
+      {backStyle === 2 && <path d="M46 44 L14 26 L24 48 L12 58 L46 60" fill={accentCol} opacity="0.28" />}
       {backStyle === 3 && (
-        <polygon
-          points="52,18 22,52 34,88 70,88 82,52"
-          fill="none"
-          stroke={accentCol}
-          strokeWidth="1.4"
-          opacity="0.45"
-        />
+        <polygon points="52,18 22,52 34,88 70,88 82,52" fill="none" stroke={accentCol} strokeWidth="1.4" opacity="0.45" />
       )}
-      {backStyle === 4 && (
-        <circle cx="24" cy="42" r="8" fill={accentCol} opacity="0.32" />
-      )}
+      {backStyle === 4 && <circle cx="24" cy="42" r="8" fill={accentCol} opacity="0.32" />}
 
       {hasShield && (
         <ellipse
@@ -137,9 +137,9 @@ const UniqueStickFigure: React.FC<UniqueFigureProps> = ({
           cy="64"
           rx="38"
           ry="45"
-          fill="rgba(251, 146, 60, 0.15)"
+          fill="rgba(251, 146, 60, 0.16)"
           stroke="#fb923c"
-          strokeWidth="2.2"
+          strokeWidth="2.3"
         />
       )}
 
@@ -155,28 +155,14 @@ const UniqueStickFigure: React.FC<UniqueFigureProps> = ({
       )}
 
       {hasStun && (
-        <text
-          x="52"
-          y="9"
-          textAnchor="middle"
-          fill="#facc15"
-          fontSize="11"
-          fontWeight="900"
-        >
+        <text x="52" y="9" textAnchor="middle" fill="#facc15" fontSize="11" fontWeight="900">
           ✦✦
         </text>
       )}
 
       {(slashActive || isAttacking) && (
         <g>
-          <path
-            d="M18 20 Q76 38 98 96"
-            fill="none"
-            stroke="#fde047"
-            strokeWidth="5"
-            strokeLinecap="round"
-            opacity="0.95"
-          />
+          <path d="M18 20 Q76 38 98 96" fill="none" stroke="#fde047" strokeWidth="5" strokeLinecap="round" opacity="0.95" />
           <circle cx="88" cy="44" r="14" fill="#fef08a" opacity="0.25" />
         </g>
       )}
@@ -184,64 +170,20 @@ const UniqueStickFigure: React.FC<UniqueFigureProps> = ({
       <circle cx="52" cy="27" r="10.5" fill="#090d16" stroke={color} strokeWidth="3.5" />
 
       {headStyle === 1 && (
-        <path
-          d="M41 23 L32 10 L46 18 M63 23 L72 10 L58 18"
-          fill="none"
-          stroke={accentCol}
-          strokeWidth="2.8"
-          strokeLinecap="round"
-        />
+        <path d="M41 23 L32 10 L46 18 M63 23 L72 10 L58 18" fill="none" stroke={accentCol} strokeWidth="2.8" strokeLinecap="round" />
       )}
       {headStyle === 2 && (
-        <path
-          d="M41 20 L46 10 L52 17 L58 10 L63 20"
-          fill="none"
-          stroke="#fde047"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-        />
+        <path d="M41 20 L46 10 L52 17 L58 10 L63 20" fill="none" stroke="#fde047" strokeWidth="2.4" strokeLinecap="round" />
       )}
-      {headStyle === 3 && (
-        <path d="M39 29 Q52 9 65 29" fill="none" stroke={color} strokeWidth="3.2" />
-      )}
-      {headStyle === 4 && (
-        <ellipse cx="52" cy="10" rx="11" ry="3" fill="none" stroke="#fde047" strokeWidth="2" />
-      )}
-      {headStyle === 5 && (
-        <path d="M52 15 L52 6 M44 17 L60 17" stroke={accentCol} strokeWidth="2.8" strokeLinecap="round" />
-      )}
+      {headStyle === 3 && <path d="M39 29 Q52 9 65 29" fill="none" stroke={color} strokeWidth="3.2" />}
+      {headStyle === 4 && <ellipse cx="52" cy="10" rx="11" ry="3" fill="none" stroke="#fde047" strokeWidth="2" />}
+      {headStyle === 5 && <path d="M52 15 L52 6 M44 17 L60 17" stroke={accentCol} strokeWidth="2.8" strokeLinecap="round" />}
 
       <circle cx="56" cy="26" r="2.2" fill="#fff" />
 
-      <line
-        x1="52"
-        y1="37.5"
-        x2="52"
-        y2="74"
-        stroke={color}
-        strokeWidth="4"
-        strokeLinecap="round"
-      />
-
-      <line
-        x1="52"
-        y1="74"
-        x2={37 + stanceShift}
-        y2="108"
-        stroke={color}
-        strokeWidth="4"
-        strokeLinecap="round"
-      />
-      <line
-        x1="52"
-        y1="74"
-        x2={66 - stanceShift}
-        y2="108"
-        stroke={color}
-        strokeWidth="4"
-        strokeLinecap="round"
-      />
-
+      <line x1="52" y1="37.5" x2="52" y2="74" stroke={color} strokeWidth="4" strokeLinecap="round" />
+      <line x1="52" y1="74" x2={37 + stanceShift} y2="108" stroke={color} strokeWidth="4" strokeLinecap="round" />
+      <line x1="52" y1="74" x2={66 - stanceShift} y2="108" stroke={color} strokeWidth="4" strokeLinecap="round" />
       <line
         x1="52"
         y1="48"
@@ -267,17 +209,7 @@ const UniqueStickFigure: React.FC<UniqueFigureProps> = ({
       {weaponStyle === 2 && (
         <g>
           <line x1="60" y1="74" x2="83" y2="26" stroke="#cbd5e1" strokeWidth="3.5" strokeLinecap="round" />
-          <rect
-            x="72"
-            y="14"
-            width="22"
-            height="14"
-            rx="3"
-            transform="rotate(-25 83 21)"
-            fill="#475569"
-            stroke="#f8fafc"
-            strokeWidth="2"
-          />
+          <rect x="72" y="14" width="22" height="14" rx="3" transform="rotate(-25 83 21)" fill="#475569" stroke="#f8fafc" strokeWidth="2" />
         </g>
       )}
       {weaponStyle === 3 && (
@@ -347,32 +279,15 @@ export const Stickman: React.FC<Props> = ({
           alignItems: 'center',
           justifyContent: 'center',
           flexShrink: 0,
-          boxShadow: isMythicMini
-            ? '0 0 15px rgba(244,63,94,0.65)'
-            : `0 0 10px ${color}33`
+          boxShadow: isMythicMini ? '0 0 15px rgba(244,63,94,0.65)' : `0 0 10px ${color}33`
         }}
       >
         {affInfo && (
-          <span
-            style={{
-              position: 'absolute',
-              top: 1,
-              right: 3,
-              fontSize: 8,
-              fontWeight: 900,
-              color: affInfo.col
-            }}
-          >
+          <span style={{ position: 'absolute', top: 1, right: 3, fontSize: 8, fontWeight: 900, color: affInfo.col }}>
             {affInfo.mark}
           </span>
         )}
-        <UniqueStickFigure
-          seed={visualSeed}
-          color={color}
-          model={miniModel}
-          width={35}
-          height={37}
-        />
+        <UniqueStickFigure seed={visualSeed} color={color} model={miniModel} width={35} height={37} />
       </div>
     );
   }
@@ -381,26 +296,21 @@ export const Stickman: React.FC<Props> = ({
 
   const isEnemy = unit.team === 'ENEMY';
   const hasDefDown = unit.effects.some((e) => e.type === 'DEF_DOWN');
-  const hasStun = unit.effects.some((e) => e.type === 'STUN');
-  const hasShield = unit.shieldHp > 0 || unit.effects.some((e) => e.type === 'SHIELD');
-  const poisonCount = unit.effects.filter((e) => e.type === 'POISON').length;
-  const isVulnerable = Boolean(unit.isBoss && unit.vulnerableTurns && unit.vulnerableTurns > 0);
+  const hasStun = unit.effects.some((e) => e.type === 'STUN' || e.type === 'FREEZE');
+  const hasShield = unit.shieldHp > 0 || unit.effects.some((e) => e.type === 'SHIELD' || e.type === 'BLOCK_DAMAGE');
+  const poisonCount = unit.effects.filter((e) => e.type === 'POISON' || e.type === 'HP_BURN').length;
   const affGlyph = AFF_GLYPH[unit.affinity];
   const resolvedColor =
     unit.team === 'PLAYER'
-      ? getUniquePaletteColor(
-          unit.visualSeed ?? 0,
-          unit.color,
-          unit.isMythic ? 'MYTHIC' : undefined
-        )
+      ? getUniquePaletteColor(unit.visualSeed ?? 0, unit.color, unit.isMythic ? 'MYTHIC' : undefined)
       : unit.color;
 
   if (unit.isDead) {
     return (
       <div
         style={{
-          width: 94,
-          height: 108,
+          width: 96,
+          height: 112,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
@@ -415,6 +325,7 @@ export const Stickman: React.FC<Props> = ({
   }
 
   const hpPct = Math.max(0, Math.min(100, (unit.currentHp / unit.maxHp) * 100));
+  const shieldPct = Math.max(0, Math.min(100, (unit.shieldHp / unit.maxHp) * 100));
   const tmPct = Math.max(0, Math.min(100, unit.turnMeter));
 
   return (
@@ -422,8 +333,8 @@ export const Stickman: React.FC<Props> = ({
       onClick={() => isEnemy && onSelect && onSelect(unit.uid)}
       style={{
         position: 'relative',
-        width: 94,
-        height: 108,
+        width: 96,
+        height: 114,
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
@@ -435,7 +346,7 @@ export const Stickman: React.FC<Props> = ({
           : isHit
           ? `translateX(${isEnemy ? 12 : -12}px) scale(0.93)`
           : isActive
-          ? 'translateY(-3px) scale(1.03)'
+          ? 'translateY(-3px) scale(1.04)'
           : 'translateX(0) scale(1)',
         zIndex: isAttacking ? 25 : isActive ? 15 : 5
       }}
@@ -444,15 +355,14 @@ export const Stickman: React.FC<Props> = ({
         <div
           style={{
             position: 'absolute',
-            top: -7,
+            top: -8,
             background: 'linear-gradient(90deg, #f59e0b, #fde047)',
             color: '#090d16',
             fontSize: 8,
             fontWeight: 900,
             padding: '1px 6px',
             borderRadius: 99,
-            boxShadow: '0 0 10px rgba(251,191,36,0.85)',
-            letterSpacing: 0.5
+            boxShadow: '0 0 10px rgba(251,191,36,0.85)'
           }}
         >
           ХОД
@@ -462,8 +372,8 @@ export const Stickman: React.FC<Props> = ({
         <div
           style={{
             position: 'absolute',
-            top: -7,
-            background: 'rgba(251, 191, 36, 0.2)',
+            top: -8,
+            background: 'rgba(251, 191, 36, 0.22)',
             border: '1px solid #fbbf24',
             color: '#fde047',
             fontSize: 7,
@@ -479,7 +389,7 @@ export const Stickman: React.FC<Props> = ({
         <div
           style={{
             position: 'absolute',
-            top: -5,
+            top: -6,
             width: 11,
             height: 11,
             border: '2px solid #ef4444',
@@ -489,134 +399,106 @@ export const Stickman: React.FC<Props> = ({
         />
       )}
 
+      {/* Индикаторы боссов Подземелий (Щит Лавы / Дыхание Дракона) */}
+      {unit.bossMechanics === 'FIRE_KNIGHT' && (
+        <div
+          style={{
+            background: (unit.bossShieldHits || 0) > 0 ? '#ea580c' : '#16a34a',
+            color: '#fff',
+            fontSize: 7,
+            fontWeight: 900,
+            padding: '1px 5px',
+            borderRadius: 4,
+            marginBottom: 2
+          }}
+        >
+          {(unit.bossShieldHits || 0) > 0
+            ? `🛡 ЩИТ: ${unit.bossShieldHits}/${unit.bossMaxShieldHits || 10}`
+            : '💥 ЩИТ СБИТ!'}
+        </div>
+      )}
+      {unit.bossMechanics === 'DRAGON' && (
+        <div
+          style={{
+            background: '#9a3412',
+            color: '#fed7aa',
+            fontSize: 7,
+            fontWeight: 900,
+            padding: '1px 5px',
+            borderRadius: 4,
+            marginBottom: 2
+          }}
+        >
+          🔥 ЗАРЯД: {unit.bossBreathCharge || 0}%
+        </div>
+      )}
+
       <div
         style={{
-          width: 80,
-          background: 'rgba(9, 13, 22, 0.92)',
-          border: isVulnerable
-            ? '1.5px solid #facc15'
-            : isTargeted
-            ? '1px solid #ef4444'
+          width: 84,
+          background: 'rgba(9, 13, 22, 0.94)',
+          border: isTargeted
+            ? '1.5px solid #ef4444'
             : isActive
-            ? '1px solid #fbbf24'
+            ? '1.5px solid #fbbf24'
             : '1px solid #334155',
           borderRadius: 6,
           padding: '2px 5px',
-          marginBottom: 2,
-          boxShadow: isVulnerable
-            ? '0 0 10px rgba(250,204,21,0.65)'
-            : isActive
-            ? '0 0 10px rgba(251,191,36,0.35)'
-            : '0 2px 6px rgba(0,0,0,0.6)'
+          marginBottom: 2
         }}
       >
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            fontSize: 9,
-            fontWeight: 800,
-            marginBottom: 1
-          }}
-        >
-          <span
-            style={{
-              color: '#f8fafc',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap'
-            }}
-          >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 9, fontWeight: 800, marginBottom: 1 }}>
+          <span style={{ color: '#f8fafc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {unit.name}
           </span>
-          <span
-            style={{
-              fontSize: 8,
-              fontWeight: 900,
-              color: affGlyph.col
-            }}
-          >
-            {affGlyph.mark}
-          </span>
+          <span style={{ fontSize: 8, fontWeight: 900, color: affGlyph.col }}>{affGlyph.mark}</span>
         </div>
-        <div
-          style={{
-            width: '100%',
-            height: 4,
-            background: '#1e293b',
-            borderRadius: 3,
-            overflow: 'hidden'
-          }}
-        >
+
+        {/* HP + Щит */}
+        <div style={{ position: 'relative', width: '100%', height: 4.5, background: '#1e293b', borderRadius: 3, overflow: 'hidden' }}>
           <div
             style={{
               width: `${hpPct}%`,
               height: '100%',
-              background: isEnemy
-                ? 'linear-gradient(90deg, #e11d48, #fb7185)'
-                : 'linear-gradient(90deg, #059669, #34d399)',
+              background: isEnemy ? 'linear-gradient(90deg, #e11d48, #fb7185)' : 'linear-gradient(90deg, #059669, #34d399)',
               transition: 'width 0.2s ease'
             }}
           />
+          {shieldPct > 0 && (
+            <div
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: `${shieldPct}%`,
+                height: '100%',
+                background: 'rgba(251, 146, 60, 0.85)'
+              }}
+            />
+          )}
         </div>
-        <div
-          style={{
-            width: '100%',
-            height: 2.5,
-            background: '#1e293b',
-            borderRadius: 2,
-            overflow: 'hidden',
-            marginTop: 1.5
-          }}
-        >
-          <div
-            style={{
-              width: `${tmPct}%`,
-              height: '100%',
-              background: '#fbbf24'
-            }}
-          />
+
+        {/* Turn Meter */}
+        <div style={{ width: '100%', height: 2.5, background: '#1e293b', borderRadius: 2, overflow: 'hidden', marginTop: 1.5 }}>
+          <div style={{ width: `${tmPct}%`, height: '100%', background: '#fbbf24' }} />
         </div>
       </div>
 
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          justifyContent: 'center',
-          gap: 2,
-          minHeight: 11,
-          marginBottom: 1
-        }}
-      >
-        {isVulnerable && (
-          <span
-            style={{
-              background: '#facc15',
-              color: '#090d16',
-              fontSize: 7,
-              fontWeight: 900,
-              padding: '0 3px',
-              borderRadius: 3
-            }}
-          >
-            УЯЗВ. +35%
-          </span>
-        )}
-        {unit.effects.map((eff, i) => (
+      {/* Баффы и Дебаффы */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 2, minHeight: 11, marginBottom: 1 }}>
+        {unit.effects.slice(0, 5).map((eff, i) => (
           <span
             key={i}
             style={{
-              background: BADGE_INFO[eff.type].color,
+              background: BADGE_INFO[eff.type]?.color || '#475569',
               color: '#fff',
-              fontSize: 7,
+              fontSize: 6.5,
               fontWeight: 900,
               padding: '0 3px',
               borderRadius: 3
             }}
           >
-            {BADGE_INFO[eff.type].label}·{eff.turns}
+            {BADGE_INFO[eff.type]?.label || eff.type}·{eff.turns}
           </span>
         ))}
       </div>
@@ -625,15 +507,15 @@ export const Stickman: React.FC<Props> = ({
         seed={unit.visualSeed ?? 0}
         color={resolvedColor}
         model={unit.model}
-        width={64}
-        height={66}
+        width={unit.isBoss ? 72 : 62}
+        height={unit.isBoss ? 72 : 64}
         flipX={isEnemy}
         hasShield={hasShield}
         hasDefDown={hasDefDown}
         hasStun={hasStun}
         slashActive={slashActive}
         isAttacking={isAttacking}
-        isVulnerable={isVulnerable}
+        isBoss={unit.isBoss}
         filter={
           isHit
             ? 'brightness(1.85) saturate(1.3)'
@@ -642,7 +524,7 @@ export const Stickman: React.FC<Props> = ({
             : hasDefDown
             ? 'drop-shadow(0 0 6px rgba(239,68,68,0.9))'
             : poisonCount > 0
-            ? 'drop-shadow(0 0 5px rgba(132,204,22,0.8))'
+            ? 'drop-shadow(0 0 5px rgba(234,88,12,0.85))'
             : 'none'
         }
       />
