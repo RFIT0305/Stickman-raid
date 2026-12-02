@@ -1,0 +1,8 @@
+{
+  "appId": "com.rfit.stickmanraid",
+  "appName": "Stickman Raid",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}
