@@ -1,6 +1,7 @@
 export type Affinity = 'FORCE' | 'MAGIC' | 'SPIRIT' | 'VOID';
 export type WeaponType = 'GREATSWORD' | 'STAFF' | 'DAGGERS' | 'SHIELD_MACE';
 export type EffectType = 'DEF_DOWN' | 'ATK_UP' | 'POISON' | 'STUN' | 'SPD_UP';
+export type BattleMode = 'CAMPAIGN' | 'CLAN_BOSS';
 
 export interface ActiveEffect {
   type: EffectType;
@@ -98,8 +99,7 @@ export function checkDebuffLanded(acc: number, res: number, baseChance: number):
   return Math.random() * 100 < chance;
 }
 
-export const createTeams = (): BattleUnit[] => [
-  // Команда игрока
+export const createPlayerTeam = (): BattleUnit[] => [
   {
     uid: 'p1',
     name: 'Арбитр',
@@ -203,107 +203,143 @@ export const createTeams = (): BattleUnit[] => [
       { id: 'a2', name: 'Молот Гнева', cooldown: 3, currentCooldown: 0, targetType: 'SINGLE_ENEMY', multiplier: 5.2 },
       { id: 'a3', name: 'Кузница Бури', cooldown: 4, currentCooldown: 0, targetType: 'ALL_ENEMIES', multiplier: 2.7, hits: 2 }
     ]
-  },
+  }
+];
 
-  // Команда врагов
+export const createCampaignEnemies = (stage: number): BattleUnit[] => {
+  const hpMult = 1 + (stage - 1) * 0.28;
+  const atkMult = 1 + (stage - 1) * 0.14;
+  const spdBonus = (stage - 1) * 4;
+
+  return [
+    {
+      uid: 'e1',
+      name: 'Страж',
+      role: 'Боец',
+      team: 'ENEMY',
+      affinity: 'FORCE',
+      weapon: 'GREATSWORD',
+      color: '#ef4444',
+      maxHp: Math.round(32000 * hpMult),
+      currentHp: Math.round(32000 * hpMult),
+      atk: Math.round(1900 * atkMult),
+      def: 1250 + (stage - 1) * 120,
+      spd: 192 + spdBonus,
+      critRate: 55,
+      critDmg: 110,
+      acc: 140,
+      res: 90 + (stage - 1) * 15,
+      turnMeter: 0,
+      effects: [],
+      isDead: false,
+      skills: [
+        { id: 'ea1', name: 'Выпад', cooldown: 0, currentCooldown: 0, targetType: 'SINGLE_ENEMY', multiplier: 2.5 },
+        { id: 'ea2', name: 'Рев Бездны', cooldown: 3, currentCooldown: 0, targetType: 'ALL_ENEMIES', multiplier: 2.2, applyEffect: { type: 'DEF_DOWN', turns: 2, chance: 80, isDebuff: true } }
+      ]
+    },
+    {
+      uid: 'e2',
+      name: 'Жрец',
+      role: 'Лекарь',
+      team: 'ENEMY',
+      affinity: 'MAGIC',
+      weapon: 'STAFF',
+      color: '#3b82f6',
+      maxHp: Math.round(28000 * hpMult),
+      currentHp: Math.round(28000 * hpMult),
+      atk: Math.round(1500 * atkMult),
+      def: 1150 + (stage - 1) * 100,
+      spd: 204 + spdBonus,
+      critRate: 30,
+      critDmg: 80,
+      acc: 150,
+      res: 110 + (stage - 1) * 15,
+      turnMeter: 0,
+      effects: [],
+      isDead: false,
+      skills: [
+        { id: 'ea1', name: 'Сгусток', cooldown: 0, currentCooldown: 0, targetType: 'SINGLE_ENEMY', multiplier: 2.3 },
+        { id: 'ea2', name: 'Ритуал', cooldown: 3, currentCooldown: 0, targetType: 'ALL_ALLIES', multiplier: 0, healPercent: 20, applyEffect: { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false } }
+      ]
+    },
+    {
+      uid: 'e3',
+      name: 'Тень',
+      role: 'Ассасин',
+      team: 'ENEMY',
+      affinity: 'SPIRIT',
+      weapon: 'DAGGERS',
+      color: '#22c55e',
+      maxHp: Math.round(25000 * hpMult),
+      currentHp: Math.round(25000 * hpMult),
+      atk: Math.round(2150 * atkMult),
+      def: 900 + (stage - 1) * 90,
+      spd: 212 + spdBonus,
+      critRate: 75,
+      critDmg: 130,
+      acc: 160,
+      res: 70 + (stage - 1) * 15,
+      turnMeter: 0,
+      effects: [],
+      isDead: false,
+      skills: [
+        { id: 'ea1', name: 'Укол', cooldown: 0, currentCooldown: 0, targetType: 'SINGLE_ENEMY', multiplier: 1.5, hits: 2, applyEffect: { type: 'POISON', turns: 2, chance: 75, isDebuff: true } },
+        { id: 'ea2', name: 'Вихрь', cooldown: 3, currentCooldown: 0, targetType: 'ALL_ENEMIES', multiplier: 2.3 }
+      ]
+    },
+    {
+      uid: 'e4',
+      name: 'Колосс',
+      role: 'Танк',
+      team: 'ENEMY',
+      affinity: 'VOID',
+      weapon: 'SHIELD_MACE',
+      color: '#a855f7',
+      maxHp: Math.round(38000 * hpMult),
+      currentHp: Math.round(38000 * hpMult),
+      atk: Math.round(1750 * atkMult),
+      def: 1600 + (stage - 1) * 140,
+      spd: 178 + spdBonus,
+      critRate: 45,
+      critDmg: 100,
+      acc: 140,
+      res: 130 + (stage - 1) * 20,
+      turnMeter: 0,
+      effects: [],
+      isDead: false,
+      skills: [
+        { id: 'ea1', name: 'Сокрушение', cooldown: 0, currentCooldown: 0, targetType: 'SINGLE_ENEMY', multiplier: 2.6 },
+        { id: 'ea2', name: 'Удар Земли', cooldown: 4, currentCooldown: 0, targetType: 'ALL_ENEMIES', multiplier: 2.4, applyEffect: { type: 'STUN', turns: 1, chance: 60, isDebuff: true } }
+      ]
+    }
+  ];
+};
+
+export const createClanBossEnemies = (): BattleUnit[] => [
   {
-    uid: 'e1',
-    name: 'Страж',
-    role: 'Боец',
-    team: 'ENEMY',
-    affinity: 'FORCE',
-    weapon: 'GREATSWORD',
-    color: '#ef4444',
-    maxHp: 32000,
-    currentHp: 32000,
-    atk: 1900,
-    def: 1250,
-    spd: 192,
-    critRate: 55,
-    critDmg: 110,
-    acc: 140,
-    res: 90,
-    turnMeter: 0,
-    effects: [],
-    isDead: false,
-    skills: [
-      { id: 'ea1', name: 'Выпад', cooldown: 0, currentCooldown: 0, targetType: 'SINGLE_ENEMY', multiplier: 2.5 },
-      { id: 'ea2', name: 'Рев Бездны', cooldown: 3, currentCooldown: 0, targetType: 'ALL_ENEMIES', multiplier: 2.2, applyEffect: { type: 'DEF_DOWN', turns: 2, chance: 80, isDebuff: true } }
-    ]
-  },
-  {
-    uid: 'e2',
-    name: 'Жрец',
-    role: 'Лекарь',
-    team: 'ENEMY',
-    affinity: 'MAGIC',
-    weapon: 'STAFF',
-    color: '#3b82f6',
-    maxHp: 28000,
-    currentHp: 28000,
-    atk: 1500,
-    def: 1150,
-    spd: 204,
-    critRate: 30,
-    critDmg: 80,
-    acc: 150,
-    res: 110,
-    turnMeter: 0,
-    effects: [],
-    isDead: false,
-    skills: [
-      { id: 'ea1', name: 'Сгусток', cooldown: 0, currentCooldown: 0, targetType: 'SINGLE_ENEMY', multiplier: 2.3 },
-      { id: 'ea2', name: 'Ритуал', cooldown: 3, currentCooldown: 0, targetType: 'ALL_ALLIES', multiplier: 0, healPercent: 20, applyEffect: { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false } }
-    ]
-  },
-  {
-    uid: 'e3',
-    name: 'Тень',
-    role: 'Ассасин',
-    team: 'ENEMY',
-    affinity: 'SPIRIT',
-    weapon: 'DAGGERS',
-    color: '#22c55e',
-    maxHp: 25000,
-    currentHp: 25000,
-    atk: 2150,
-    def: 900,
-    spd: 212,
-    critRate: 75,
-    critDmg: 130,
-    acc: 160,
-    res: 70,
-    turnMeter: 0,
-    effects: [],
-    isDead: false,
-    skills: [
-      { id: 'ea1', name: 'Укол', cooldown: 0, currentCooldown: 0, targetType: 'SINGLE_ENEMY', multiplier: 1.5, hits: 2, applyEffect: { type: 'POISON', turns: 2, chance: 75, isDebuff: true } },
-      { id: 'ea2', name: 'Вихрь', cooldown: 3, currentCooldown: 0, targetType: 'ALL_ENEMIES', multiplier: 2.3 }
-    ]
-  },
-  {
-    uid: 'e4',
-    name: 'Колосс',
-    role: 'Танк',
+    uid: 'cb1',
+    name: 'Демон КБ',
+    role: 'Клановый Босс',
     team: 'ENEMY',
     affinity: 'VOID',
-    weapon: 'SHIELD_MACE',
-    color: '#a855f7',
-    maxHp: 38000,
-    currentHp: 38000,
-    atk: 1750,
-    def: 1600,
-    spd: 178,
-    critRate: 45,
-    critDmg: 100,
-    acc: 140,
-    res: 130,
+    weapon: 'GREATSWORD',
+    color: '#f43f5e',
+    maxHp: 5000000,
+    currentHp: 5000000,
+    atk: 2450,
+    def: 1800,
+    spd: 200,
+    critRate: 60,
+    critDmg: 135,
+    acc: 180,
+    res: 160,
     turnMeter: 0,
     effects: [],
     isDead: false,
     skills: [
-      { id: 'ea1', name: 'Сокрушение', cooldown: 0, currentCooldown: 0, targetType: 'SINGLE_ENEMY', multiplier: 2.6 },
-      { id: 'ea2', name: 'Удар Земли', cooldown: 4, currentCooldown: 0, targetType: 'ALL_ENEMIES', multiplier: 2.4, applyEffect: { type: 'STUN', turns: 1, chance: 60, isDebuff: true } }
+      { id: 'cba1', name: 'Демон. Удар', cooldown: 0, currentCooldown: 0, targetType: 'SINGLE_ENEMY', multiplier: 2.8, hits: 2 },
+      { id: 'cba2', name: 'Дыхание Тьмы', cooldown: 3, currentCooldown: 0, targetType: 'ALL_ENEMIES', multiplier: 2.4, applyEffect: { type: 'DEF_DOWN', turns: 2, chance: 85, isDebuff: true } },
+      { id: 'cba3', name: 'Катаклизм', cooldown: 4, currentCooldown: 0, targetType: 'ALL_ENEMIES', multiplier: 3.1, applyEffect: { type: 'STUN', turns: 1, chance: 65, isDebuff: true } }
     ]
   }
 ];
