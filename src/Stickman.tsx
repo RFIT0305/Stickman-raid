@@ -35,7 +35,7 @@ const AFF_GLYPH: Record<Affinity, { mark: string; col: string }> = {
 
 function getUniquePaletteColor(seed: number, fallback: string, rarity?: Rarity): string {
   if (rarity === 'MYTHIC') {
-    const mythicHues = [345, 355, 10, 22, 330, 340, 15, 28];
+    const mythicHues = [345, 355, 8, 18, 332, 342, 14, 24];
     const h = mythicHues[Math.abs(seed) % mythicHues.length];
     return `hsl(${h}, 92%, 62%)`;
   }
@@ -58,6 +58,7 @@ interface UniqueFigureProps {
   hasDefDown?: boolean;
   hasStun?: boolean;
   slashActive?: boolean;
+  isAttacking?: boolean;
   isVulnerable?: boolean;
 }
 
@@ -73,12 +74,13 @@ const UniqueStickFigure: React.FC<UniqueFigureProps> = ({
   hasDefDown = false,
   hasStun = false,
   slashActive = false,
+  isAttacking = false,
   isVulnerable = false
 }) => {
   const s = Math.abs(seed);
-  const headStyle = s % 6; // 0: обычный, 1: рога, 2: корона, 3: капюшон, 4: нимб, 5: шлем-гребень
-  const weaponStyle = s % 7; // 0: меч, 1: коса, 2: молот, 3: копьё, 4: посох, 5: топор, 6: клинки
-  const backStyle = s % 5; // 0: нет, 1: плащ, 2: крылья, 3: шипы-аура, 4: сфера
+  const headStyle = s % 6;
+  const weaponStyle = s % 7;
+  const backStyle = s % 5;
   const stanceShift = ((s % 5) - 2) * 2.2;
   const armAngle = ((s % 7) - 3) * 3;
   const accentCol = `hsl(${(s * 53 + 120) % 360}, 90%, 66%)`;
@@ -97,41 +99,47 @@ const UniqueStickFigure: React.FC<UniqueFigureProps> = ({
       <ellipse
         cx="52"
         cy="68"
-        rx="32"
-        ry="36"
+        rx="33"
+        ry="37"
         fill="none"
         stroke={isVulnerable ? '#facc15' : color}
-        strokeWidth={isVulnerable ? '2' : '1.1'}
+        strokeWidth={isVulnerable ? '2.2' : '1.15'}
         strokeDasharray="4 4"
-        opacity={isVulnerable ? '0.78' : '0.28'}
+        opacity={isVulnerable ? '0.82' : '0.3'}
       />
 
       {backStyle === 1 && (
-        <polygon points="48,40 16,54 26,84 50,68" fill={color} opacity="0.26" />
+        <polygon points="48,40 16,54 26,84 50,68" fill={color} opacity="0.28" />
       )}
       {backStyle === 2 && (
         <path
           d="M46 44 L14 26 L24 48 L12 58 L46 60"
           fill={accentCol}
-          opacity="0.25"
+          opacity="0.28"
         />
       )}
       {backStyle === 3 && (
-        <polygon points="52,18 22,52 34,88 70,88 82,52" fill="none" stroke={accentCol} strokeWidth="1.4" opacity="0.45" />
+        <polygon
+          points="52,18 22,52 34,88 70,88 82,52"
+          fill="none"
+          stroke={accentCol}
+          strokeWidth="1.4"
+          opacity="0.45"
+        />
       )}
       {backStyle === 4 && (
-        <circle cx="24" cy="42" r="8" fill={accentCol} opacity="0.3" />
+        <circle cx="24" cy="42" r="8" fill={accentCol} opacity="0.32" />
       )}
 
       {hasShield && (
         <ellipse
           cx="52"
           cy="64"
-          rx="37"
-          ry="44"
-          fill="rgba(251, 146, 60, 0.14)"
+          rx="38"
+          ry="45"
+          fill="rgba(251, 146, 60, 0.15)"
           stroke="#fb923c"
-          strokeWidth="2"
+          strokeWidth="2.2"
         />
       )}
 
@@ -140,9 +148,9 @@ const UniqueStickFigure: React.FC<UniqueFigureProps> = ({
           d="M36 44 L48 54 L40 62 L52 72"
           fill="none"
           stroke="#ef4444"
-          strokeWidth="2"
+          strokeWidth="2.1"
           strokeLinecap="round"
-          opacity="0.88"
+          opacity="0.9"
         />
       )}
 
@@ -159,15 +167,18 @@ const UniqueStickFigure: React.FC<UniqueFigureProps> = ({
         </text>
       )}
 
-      {slashActive && (
-        <path
-          d="M22 24 Q74 42 92 94"
-          fill="none"
-          stroke="#fde047"
-          strokeWidth="4.5"
-          strokeLinecap="round"
-          opacity="0.92"
-        />
+      {(slashActive || isAttacking) && (
+        <g>
+          <path
+            d="M18 20 Q76 38 98 96"
+            fill="none"
+            stroke="#fde047"
+            strokeWidth="5"
+            strokeLinecap="round"
+            opacity="0.95"
+          />
+          <circle cx="88" cy="44" r="14" fill="#fef08a" opacity="0.25" />
+        </g>
       )}
 
       <circle cx="52" cy="27" r="10.5" fill="#090d16" stroke={color} strokeWidth="3.5" />
@@ -234,10 +245,10 @@ const UniqueStickFigure: React.FC<UniqueFigureProps> = ({
       <line
         x1="52"
         y1="48"
-        x2={74}
-        y2={52 + armAngle}
+        x2={isAttacking ? 84 : 74}
+        y2={isAttacking ? 34 : 52 + armAngle}
         stroke={color}
-        strokeWidth="3.2"
+        strokeWidth="3.3"
         strokeLinecap="round"
       />
 
@@ -388,8 +399,8 @@ export const Stickman: React.FC<Props> = ({
     return (
       <div
         style={{
-          width: 92,
-          height: 106,
+          width: 94,
+          height: 108,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
@@ -411,18 +422,20 @@ export const Stickman: React.FC<Props> = ({
       onClick={() => isEnemy && onSelect && onSelect(unit.uid)}
       style={{
         position: 'relative',
-        width: 92,
-        height: 106,
+        width: 94,
+        height: 108,
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'flex-end',
         cursor: isEnemy ? 'pointer' : 'default',
-        transition: 'transform 0.16s ease',
+        transition: 'transform 0.16s cubic-bezier(0.22, 1, 0.36, 1)',
         transform: isAttacking
-          ? `translateX(${isEnemy ? -38 : 38}px) scale(1.13)`
+          ? `translateX(${isEnemy ? -54 : 54}px) translateY(-6px) scale(1.16)`
           : isHit
-          ? `translateX(${isEnemy ? 8 : -8}px) scale(0.95)`
+          ? `translateX(${isEnemy ? 12 : -12}px) scale(0.93)`
+          : isActive
+          ? 'translateY(-3px) scale(1.03)'
           : 'translateX(0) scale(1)',
         zIndex: isAttacking ? 25 : isActive ? 15 : 5
       }}
@@ -478,7 +491,7 @@ export const Stickman: React.FC<Props> = ({
 
       <div
         style={{
-          width: 78,
+          width: 80,
           background: 'rgba(9, 13, 22, 0.92)',
           border: isVulnerable
             ? '1.5px solid #facc15'
@@ -490,7 +503,11 @@ export const Stickman: React.FC<Props> = ({
           borderRadius: 6,
           padding: '2px 5px',
           marginBottom: 2,
-          boxShadow: isVulnerable ? '0 0 10px rgba(250,204,21,0.65)' : '0 2px 6px rgba(0,0,0,0.6)'
+          boxShadow: isVulnerable
+            ? '0 0 10px rgba(250,204,21,0.65)'
+            : isActive
+            ? '0 0 10px rgba(251,191,36,0.35)'
+            : '0 2px 6px rgba(0,0,0,0.6)'
         }}
       >
         <div
@@ -608,17 +625,20 @@ export const Stickman: React.FC<Props> = ({
         seed={unit.visualSeed ?? 0}
         color={resolvedColor}
         model={unit.model}
-        width={62}
-        height={64}
+        width={64}
+        height={66}
         flipX={isEnemy}
         hasShield={hasShield}
         hasDefDown={hasDefDown}
         hasStun={hasStun}
         slashActive={slashActive}
+        isAttacking={isAttacking}
         isVulnerable={isVulnerable}
         filter={
           isHit
-            ? 'brightness(1.8)'
+            ? 'brightness(1.85) saturate(1.3)'
+            : isAttacking
+            ? `drop-shadow(0 0 9px ${resolvedColor})`
             : hasDefDown
             ? 'drop-shadow(0 0 6px rgba(239,68,68,0.9))'
             : poisonCount > 0
