@@ -1,11 +1,12 @@
 import React from 'react';
-import { BattleUnit, CharacterModel, EffectType, Rarity } from './battleData';
+import { Affinity, BattleUnit, CharacterModel, EffectType, Rarity } from './battleData';
 
 interface Props {
   unit?: BattleUnit;
   miniModel?: CharacterModel;
   miniColor?: string;
   miniRarity?: Rarity;
+  miniAffinity?: Affinity;
   isLeader?: boolean;
   isActive?: boolean;
   isTargeted?: boolean;
@@ -24,11 +25,19 @@ const BADGE_INFO: Record<EffectType, { label: string; color: string }> = {
   SHIELD: { label: 'ЩИТ', color: '#ea580c' }
 };
 
+const AFF_GLYPH: Record<Affinity, { mark: string; col: string }> = {
+  FORCE: { mark: '▲', col: '#ef4444' },
+  MAGIC: { mark: '◆', col: '#38bdf8' },
+  SPIRIT: { mark: '✦', col: '#4ade80' },
+  VOID: { mark: '❖', col: '#c084fc' }
+};
+
 export const Stickman: React.FC<Props> = ({
   unit,
   miniModel,
   miniColor,
   miniRarity,
+  miniAffinity,
   isLeader = false,
   isActive = false,
   isTargeted = false,
@@ -40,6 +49,7 @@ export const Stickman: React.FC<Props> = ({
   if (miniModel) {
     const color = miniColor || '#fbbf24';
     const isMythicMini = miniRarity === 'MYTHIC';
+    const affInfo = miniAffinity ? AFF_GLYPH[miniAffinity] : null;
     return (
       <div
         style={{
@@ -60,6 +70,20 @@ export const Stickman: React.FC<Props> = ({
             : `0 0 10px ${color}33`
         }}
       >
+        {affInfo && (
+          <span
+            style={{
+              position: 'absolute',
+              top: 1,
+              right: 3,
+              fontSize: 8,
+              fontWeight: 900,
+              color: affInfo.col
+            }}
+          >
+            {affInfo.mark}
+          </span>
+        )}
         <svg viewBox="0 0 110 120" style={{ width: 35, height: 37, overflow: 'visible' }}>
           {miniModel === 'VALKYR' && (
             <polygon points="48,42 20,54 32,78 50,66" fill={color} opacity="0.28" />
@@ -180,6 +204,7 @@ export const Stickman: React.FC<Props> = ({
   const hasShield = unit.shieldHp > 0 || unit.effects.some((e) => e.type === 'SHIELD');
   const poisonCount = unit.effects.filter((e) => e.type === 'POISON').length;
   const isVulnerable = Boolean(unit.isBoss && unit.vulnerableTurns && unit.vulnerableTurns > 0);
+  const affGlyph = AFF_GLYPH[unit.affinity];
 
   if (unit.isDead) {
     return (
@@ -312,13 +337,13 @@ export const Stickman: React.FC<Props> = ({
           </span>
           <span
             style={{
-              width: 7,
-              height: 7,
-              borderRadius: '50%',
-              background: unit.color,
-              boxShadow: `0 0 5px ${unit.color}`
+              fontSize: 8,
+              fontWeight: 900,
+              color: affGlyph.col
             }}
-          />
+          >
+            {affGlyph.mark}
+          </span>
         </div>
         <div
           style={{
