@@ -13,6 +13,7 @@ import {
   CampaignDifficulty,
   checkDebuffLanded,
   CombatStatEntry,
+  createArenaRivals,
   createCampaignWave,
   createClanBossEnemies,
   createSelectedBossEnemies,
@@ -32,6 +33,8 @@ import {
   getTowerModifier,
   ITEM_RARITY_INFO,
   ItemRarity,
+  MAX_CB_KEYS,
+  MAX_ENERGY,
   MAX_GEAR_LEVEL,
   MAX_HERO_LEVEL,
   OwnedHero,
@@ -61,7 +64,13 @@ interface AccountSaveData {
   selectedBoss: BossId;
   bossTier: number;
   towerFloor: number;
+  arenaRating: number;
   silver: number;
+  gems: number;
+  energy: number;
+  cbKeys: number;
+  skillBooksPool: number;
+  forgeDust: number;
   ancientShards: number;
   voidShards: number;
   mythicShards: number;
@@ -72,11 +81,14 @@ interface AccountSaveData {
   artifacts: Artifact[];
   summonHistory: SummonLogEntry[];
   contractsDone: number;
+  battlesWonCount: number;
+  summonsCount: number;
+  claimedMissionIds: string[];
   autoSellRare: boolean;
 }
 
-const ACCOUNTS_KEY = 'stickman_raid_accounts_v10';
-const ACTIVE_ACC_KEY = 'stickman_raid_active_acc_v10';
+const ACCOUNTS_KEY = 'stickman_raid_accounts_v11';
+const ACTIVE_ACC_KEY = 'stickman_raid_active_acc_v11';
 const ACCOUNT_NAMES = ['Аккаунт 1', 'Аккаунт 2', 'Аккаунт 3'];
 
 const createDefaultAccountData = (): AccountSaveData => {
@@ -88,7 +100,13 @@ const createDefaultAccountData = (): AccountSaveData => {
     selectedBoss: 'GOLEM_SPD',
     bossTier: 1,
     towerFloor: 1,
-    silver: 4500,
+    arenaRating: 1000,
+    silver: 5500,
+    gems: 250,
+    energy: MAX_ENERGY,
+    cbKeys: MAX_CB_KEYS,
+    skillBooksPool: 6,
+    forgeDust: 120,
     ancientShards: 15,
     voidShards: 8,
     mythicShards: 4,
@@ -99,6 +117,9 @@ const createDefaultAccountData = (): AccountSaveData => {
     artifacts: createStarterArtifacts(),
     summonHistory: [],
     contractsDone: 0,
+    battlesWonCount: 0,
+    summonsCount: 0,
+    claimedMissionIds: [],
     autoSellRare: false
   };
 };
@@ -138,7 +159,9 @@ export default function App() {
     initialLoad.accountsMap
   );
 
-  const [screen, setScreen] = useState<'MENU' | 'ROSTER' | 'GEAR' | 'BACKUP' | 'BATTLE'>('MENU');
+  const [screen, setScreen] = useState<
+    'MENU' | 'ROSTER' | 'GEAR' | 'SHOP' | 'BACKUP' | 'BATTLE'
+  >('MENU');
   const [mode, setMode] = useState<BattleMode>('CAMPAIGN');
   const [stage, setStage] = useState<number>(initialLoad.cur.stage);
   const [difficulty, setDifficulty] = useState<CampaignDifficulty>(
@@ -148,8 +171,25 @@ export default function App() {
   const [selectedBoss, setSelectedBoss] = useState<BossId>(initialLoad.cur.selectedBoss);
   const [bossTier, setBossTier] = useState<number>(initialLoad.cur.bossTier);
   const [towerFloor, setTowerFloor] = useState<number>(initialLoad.cur.towerFloor);
+  const [arenaRating, setArenaRating] = useState<number>(initialLoad.cur.arenaRating || 1000);
+
   const [silver, setSilver] = useState<number>(initialLoad.cur.silver);
+  const [gems, setGems] = useState<number>(initialLoad.cur.gems ?? 250);
+  const [energy, setEnergy] = useState<number>(initialLoad.cur.energy ?? MAX_ENERGY);
+  const [cbKeys, setCbKeys] = useState<number>(initialLoad.cur.cbKeys ?? MAX_CB_KEYS);
+  const [skillBooksPool, setSkillBooksPool] = useState<number>(
+    initialLoad.cur.skillBooksPool ?? 6
+  );
+  const [forgeDust, setForgeDust] = useState<number>(initialLoad.cur.forgeDust ?? 120);
+
   const [contractsDone, setContractsDone] = useState<number>(initialLoad.cur.contractsDone || 0);
+  const [battlesWonCount, setBattlesWonCount] = useState<number>(
+    initialLoad.cur.battlesWonCount || 0
+  );
+  const [summonsCount, setSummonsCount] = useState<number>(initialLoad.cur.summonsCount || 0);
+  const [claimedMissionIds, setClaimedMissionIds] = useState<string[]>(
+    initialLoad.cur.claimedMissionIds || []
+  );
   const [autoSellRare, setAutoSellRare] = useState<boolean>(Boolean(initialLoad.cur.autoSellRare));
 
   const [ancientShards, setAncientShards] = useState<number>(initialLoad.cur.ancientShards);
@@ -218,7 +258,13 @@ export default function App() {
     selectedBoss,
     bossTier,
     towerFloor,
+    arenaRating,
     silver,
+    gems,
+    energy,
+    cbKeys,
+    skillBooksPool,
+    forgeDust,
     ancientShards,
     voidShards,
     mythicShards,
@@ -229,6 +275,9 @@ export default function App() {
     artifacts,
     summonHistory,
     contractsDone,
+    battlesWonCount,
+    summonsCount,
+    claimedMissionIds,
     autoSellRare
   });
 
@@ -248,7 +297,13 @@ export default function App() {
     selectedBoss,
     bossTier,
     towerFloor,
+    arenaRating,
     silver,
+    gems,
+    energy,
+    cbKeys,
+    skillBooksPool,
+    forgeDust,
     ancientShards,
     voidShards,
     mythicShards,
@@ -259,8 +314,18 @@ export default function App() {
     artifacts,
     summonHistory,
     contractsDone,
+    battlesWonCount,
+    summonsCount,
+    claimedMissionIds,
     autoSellRare
   ]);
+
+  useEffect(() => {
+    const regen = setInterval(() => {
+      setEnergy((e) => Math.min(MAX_ENERGY, e + 2));
+    }, 12000);
+    return () => clearInterval(regen);
+  }, []);
 
   const switchAccount = (targetId: string) => {
     if (targetId === activeAccountId) return;
@@ -280,8 +345,17 @@ export default function App() {
     setSelectedBoss(nextData.selectedBoss);
     setBossTier(nextData.bossTier);
     setTowerFloor(nextData.towerFloor);
+    setArenaRating(nextData.arenaRating ?? 1000);
     setSilver(nextData.silver);
+    setGems(nextData.gems ?? 250);
+    setEnergy(nextData.energy ?? MAX_ENERGY);
+    setCbKeys(nextData.cbKeys ?? MAX_CB_KEYS);
+    setSkillBooksPool(nextData.skillBooksPool ?? 6);
+    setForgeDust(nextData.forgeDust ?? 120);
     setContractsDone(nextData.contractsDone || 0);
+    setBattlesWonCount(nextData.battlesWonCount || 0);
+    setSummonsCount(nextData.summonsCount || 0);
+    setClaimedMissionIds(nextData.claimedMissionIds || []);
     setAutoSellRare(Boolean(nextData.autoSellRare));
     setAncientShards(nextData.ancientShards);
     setVoidShards(nextData.voidShards);
@@ -317,8 +391,9 @@ export default function App() {
 
   const acceptDroppedArtifact = (art: Artifact) => {
     if (autoSellRare && art.rarity === 'RARE') {
-      setSilver((s) => s + 220);
-      return `Авто-продажа Редкой вещи (+220 серебра)`;
+      setSilver((s) => s + 260);
+      setForgeDust((d) => d + 15);
+      return `Авто-продажа Редкой вещи (+260 серебра, +15 пыли)`;
     }
     setArtifacts((prev) => [...prev, art]);
     return `${art.name} [${ITEM_RARITY_INFO[art.rarity].label}]`;
@@ -384,11 +459,12 @@ export default function App() {
   const summonHero = () => {
     if (getShardCount(selectedShard) <= 0) {
       setSummonBanner(
-        `Нет осколков «${SHARD_INFO[selectedShard].label}»! Фарми их в боях или на боссах.`
+        `Нет осколков «${SHARD_INFO[selectedShard].label}»! Возьми их в Магазине, Заданиях или на боссах.`
       );
       return;
     }
     spendShard(selectedShard);
+    setSummonsCount((c) => c + 1);
     const { template, wasRareRare } = rollSummonByShard(selectedShard);
 
     const startRank =
@@ -427,21 +503,20 @@ export default function App() {
 
   const upgradeSkillBooks = (instanceId: string) => {
     const hero = roster.find((h) => h.instanceId === instanceId);
-    if (!hero || (hero.skillBooks || 0) >= 8) return;
-    const cost = 500 + (hero.skillBooks || 0) * 250;
-    if (silver < cost) return;
-    setSilver((s) => s - cost);
+    if (!hero || (hero.skillBooks || 0) >= 8 || skillBooksPool <= 0) return;
+    setSkillBooksPool((b) => Math.max(0, b - 1));
     setRoster((prev) =>
       prev.map((h) =>
         h.instanceId === instanceId ? { ...h, skillBooks: (h.skillBooks || 0) + 1 } : h
       )
     );
+    setSummonBanner(`Навыки героя усилены книгой! Осталось книг: ${skillBooksPool - 1}`);
   };
 
   const awakenHeroStar = (instanceId: string) => {
     const hero = roster.find((h) => h.instanceId === instanceId);
     if (!hero || hero.rank >= 6) return;
-    const starCost = 800 + (hero.rank - 3) * 600;
+    const starCost = 700 + (hero.rank - 3) * 500;
     if (silver < starCost) return;
     setSilver((s) => s - starCost);
     setRoster((prev) =>
@@ -463,6 +538,14 @@ export default function App() {
         : stats.tpl.rarity === 'EPIC'
         ? 600
         : 300;
+    const dustGain =
+      stats.tpl.rarity === 'MYTHIC'
+        ? 80
+        : stats.tpl.rarity === 'LEGENDARY'
+        ? 45
+        : stats.tpl.rarity === 'EPIC'
+        ? 25
+        : 12;
 
     setRoster((prev) => prev.filter((h) => h.instanceId !== instanceId));
     setTeamPresets((prev) =>
@@ -472,9 +555,12 @@ export default function App() {
       prev.map((a) => (a.equippedBy === instanceId ? { ...a, equippedBy: undefined } : a))
     );
     setSilver((s) => s + silverGain);
+    setForgeDust((d) => d + dustGain);
     if (stats.tpl.rarity === 'MYTHIC') grantShard('MYTHIC', 1);
     else if (stats.tpl.rarity === 'LEGENDARY') grantShard('VOID', 1);
-    setSummonBanner(`Распылён ${stats.tpl.name}: +${silverGain} серебра`);
+    setSummonBanner(
+      `Распылён ${stats.tpl.name}: +${silverGain} серебра, +${dustGain} пыли`
+    );
   };
 
   const cycleAutoPriority = (instanceId: string) => {
@@ -496,7 +582,7 @@ export default function App() {
     let gained = 0;
 
     for (let i = 0; i < step && curLvl < MAX_HERO_LEVEL; i++) {
-      const cost = 220 + curLvl * 95;
+      const cost = 200 + curLvl * 85;
       if (silver - spent < cost) break;
       spent += cost;
       curLvl += 1;
@@ -514,12 +600,12 @@ export default function App() {
   const forgeItemInSmithy = () => {
     const cost =
       forgeRarity === 'MYTHIC'
-        ? 2200
+        ? 2000
         : forgeRarity === 'LEGENDARY'
-        ? 1400
+        ? 1250
         : forgeRarity === 'EPIC'
-        ? 850
-        : 450;
+        ? 750
+        : 400;
     if (silver < cost) return;
     setSilver((s) => s - cost);
     const created = generateArtifact(Math.max(1, bossTier), forgeSetId, forgeSlot, forgeRarity);
@@ -528,9 +614,12 @@ export default function App() {
   };
 
   const rerollSubStat = (artId: string, idx: number) => {
-    const cost = 450;
-    if (silver < cost) return;
-    setSilver((s) => s - cost);
+    const dustCost = 25;
+    if (forgeDust < dustCost) {
+      setSummonBanner(`Нужно ${dustCost} пыли для перековки доп. стата!`);
+      return;
+    }
+    setForgeDust((d) => d - dustCost);
     setArtifacts((prev) =>
       prev.map((a) => {
         if (a.id !== artId) return a;
@@ -601,9 +690,10 @@ export default function App() {
   const upgradeArtifact = (artId: string) => {
     const art = artifacts.find((a) => a.id === artId);
     if (!art || art.level >= MAX_GEAR_LEVEL) return;
-    const cost = 220 + (art.level - 1) * 140;
+    const cost = 200 + (art.level - 1) * 125;
     if (silver < cost) return;
     setSilver((s) => s - cost);
+    setForgeDust((d) => d + 5);
     setArtifacts((prev) =>
       prev.map((a) => (a.id === artId ? { ...a, level: a.level + 1 } : a))
     );
@@ -659,6 +749,24 @@ export default function App() {
     waveNum: 1 | 2 = 1,
     carryTeam?: BattleUnit[]
   ) => {
+    if (!carryTeam) {
+      if (selectedMode === 'CLAN_BOSS') {
+        if (cbKeys <= 0) {
+          setSummonBanner('Нет ключей Кланового Босса! Пополни их в Магазине.');
+          return;
+        }
+        setCbKeys((k) => Math.max(0, k - 1));
+      } else {
+        const eCost =
+          selectedMode === 'CAMPAIGN' ? 12 : selectedMode === 'ARENA' ? 10 : 14;
+        if (energy < eCost) {
+          setSummonBanner(`Нужно ${eCost} ⚡ энергии! Пополни энергию в Магазине.`);
+          return;
+        }
+        setEnergy((e) => Math.max(0, e - eCost));
+      }
+    }
+
     busyRef.current = false;
     setMode(selectedMode);
     if (selectedMode === 'CAMPAIGN') {
@@ -684,6 +792,8 @@ export default function App() {
     const enemies =
       selectedMode === 'CLAN_BOSS'
         ? createClanBossEnemies()
+        : selectedMode === 'ARENA'
+        ? createArenaRivals(arenaRating)
         : selectedMode === 'BOSS_SELECT'
         ? createSelectedBossEnemies(selectedBoss, levelNum)
         : selectedMode === 'TOWER'
@@ -696,6 +806,8 @@ export default function App() {
     setLog(
       selectedMode === 'CLAN_BOSS'
         ? 'Клановый Босс: ярость растёт каждые 3 хода!'
+        : selectedMode === 'ARENA'
+        ? `Арена (${arenaRating} оч.) — бой против отряда соперника`
         : selectedMode === 'BOSS_SELECT'
         ? `Босс: ${prof.name} (Ур.${levelNum}) • Окно уязвимости каждые 6 ударов`
         : selectedMode === 'TOWER'
@@ -708,10 +820,21 @@ export default function App() {
 
   const runDailyContract = () => {
     setContractsDone((c) => c + 1);
-    const silverGain = 650 + contractsDone * 120;
+    const silverGain = 700 + contractsDone * 140;
+    const gemGain = 25;
     setSilver((s) => s + silverGain);
+    setGems((g) => g + gemGain);
     grantShard('ANCIENT', 1);
-    setSummonBanner(`Контракт выполнен: +${silverGain} серебра и +1 Редкий (Древний) осколок`);
+    setSummonBanner(
+      `Контракт выполнен: +${silverGain} серебра, +${gemGain} 💎 и +1 Редкий осколок`
+    );
+  };
+
+  const claimMissionReward = (missionId: string, curVal: number, targetVal: number, rewardFn: () => void, label: string) => {
+    if (claimedMissionIds.includes(missionId) || curVal < targetVal) return;
+    setClaimedMissionIds((prev) => [...prev, missionId]);
+    rewardFn();
+    setSummonBanner(`Награда получена: ${label}`);
   };
 
   const formatShardDropsText = (drops: ShardType[]) => {
@@ -729,16 +852,37 @@ export default function App() {
     }
 
     setWinner(side);
+    if (side === 'PLAYER') {
+      setBattlesWonCount((w) => w + 1);
+    }
+
+    if (mode === 'ARENA') {
+      if (side === 'PLAYER') {
+        const nextRating = arenaRating + 28;
+        setArenaRating(nextRating);
+        setSilver((s) => s + 550);
+        setGems((g) => g + 20);
+        setForgeDust((d) => d + 20);
+        setRewardText(`Победа на Арене! Рейтинг ${nextRating} (+28) • +550 серебра • +20 💎 • +20 пыли`);
+      } else {
+        const nextRating = Math.max(800, arenaRating - 12);
+        setArenaRating(nextRating);
+        setRewardText(`Поражение на Арене (${nextRating} оч.) — проверь скорость и залив пачки`);
+      }
+      return;
+    }
 
     if (mode === 'CLAN_BOSS') {
       const dmg = totalBossDamageRef.current;
       setBestBossDamage((prev) => Math.max(prev, dmg));
-      const earnedSilver = Math.max(250, Math.round(dmg / 90));
+      const earnedSilver = Math.max(300, Math.round(dmg / 85));
+      const earnedGems = Math.min(80, 15 + Math.floor(dmg / 8000));
       const rolledShards = rollBossShardsDrop();
       rolledShards.forEach((sh) => grantShard(sh, 1));
       setSilver((s) => s + earnedSilver);
+      setGems((g) => g + earnedGems);
       setRewardText(
-        `Урон: ${dmg.toLocaleString('ru-RU')} | +${earnedSilver} серебра${formatShardDropsText(rolledShards)}`
+        `Урон: ${dmg.toLocaleString('ru-RU')} | +${earnedSilver} серебра • +${earnedGems} 💎${formatShardDropsText(rolledShards)}`
       );
       return;
     }
@@ -748,12 +892,14 @@ export default function App() {
       if (side === 'PLAYER') {
         const drop = generateArtifact(bossTier, prof.dropSet);
         const dropLabel = acceptDroppedArtifact(drop);
-        const earnedSilver = 400 + bossTier * 150;
+        const earnedSilver = 450 + bossTier * 160;
+        const earnedGems = 15 + bossTier * 3;
         const rolledShards = rollBossShardsDrop();
         rolledShards.forEach((sh) => grantShard(sh, 1));
         setSilver((s) => s + earnedSilver);
+        setGems((g) => g + earnedGems);
         setRewardText(
-          `Дроп: ${dropLabel} • +${earnedSilver} серебра${formatShardDropsText(rolledShards)}`
+          `Дроп: ${dropLabel} • +${earnedSilver} серебра • +${earnedGems} 💎${formatShardDropsText(rolledShards)}`
         );
       } else {
         setRewardText('Босс оказался сильнее — качни уровень, сеты и рейдовые статы');
@@ -763,13 +909,15 @@ export default function App() {
 
     if (mode === 'TOWER') {
       if (side === 'PLAYER') {
-        const earnedSilver = 350 + towerFloor * 140;
+        const earnedSilver = 400 + towerFloor * 150;
+        const earnedGems = 20 + towerFloor * 2;
         const rolledShards = rollBossShardsDrop();
         rolledShards.forEach((sh) => grantShard(sh, 1));
         setSilver((s) => s + earnedSilver);
+        setGems((g) => g + earnedGems);
         setTowerFloor((f) => Math.min(20, f + 1));
         setRewardText(
-          `Этаж пройден! +${earnedSilver} серебра${formatShardDropsText(rolledShards)}`
+          `Этаж пройден! +${earnedSilver} серебра • +${earnedGems} 💎${formatShardDropsText(rolledShards)}`
         );
       } else {
         setRewardText('На этом этаже Башни нужен более высокий урон или контроль');
@@ -779,13 +927,15 @@ export default function App() {
 
     if (side === 'PLAYER') {
       const diffMult = DIFFICULTY_INFO[difficulty].rewardMult;
-      const earnedSilver = Math.round((500 + stage * 220) * diffMult);
+      const earnedSilver = Math.round((550 + stage * 230) * diffMult);
+      const earnedGems = Math.round((15 + stage * 3) * diffMult);
       const rolledShards = rollBossShardsDrop();
       rolledShards.forEach((sh) => grantShard(sh, 1));
       setSilver((s) => s + earnedSilver);
+      setGems((g) => g + earnedGems);
       setStage((st) => Math.min(10, st + 1));
       setRewardText(
-        `Этап зачищен! +${earnedSilver} серебра${formatShardDropsText(rolledShards)}`
+        `Этап зачищен! +${earnedSilver} серебра • +${earnedGems} 💎${formatShardDropsText(rolledShards)}`
       );
     } else {
       setRewardText('Прокачай героев, надень шмот или смени состав пачки');
@@ -1330,6 +1480,346 @@ export default function App() {
     );
   };
 
+  if (screen === 'SHOP') {
+    const missions = [
+      {
+        id: 'm_wins_3',
+        title: 'Победы в боях (3)',
+        cur: battlesWonCount,
+        target: 3,
+        rewardLabel: '+900 серебра, +40 💎',
+        apply: () => {
+          setSilver((s) => s + 900);
+          setGems((g) => g + 40);
+        }
+      },
+      {
+        id: 'm_summon_3',
+        title: 'Призывы героев (3)',
+        cur: summonsCount,
+        target: 3,
+        rewardLabel: '+2 книги, +45 пыли',
+        apply: () => {
+          setSkillBooksPool((b) => b + 2);
+          setForgeDust((d) => d + 45);
+        }
+      },
+      {
+        id: 'm_contracts_2',
+        title: 'Выполнено контрактов (2)',
+        cur: contractsDone,
+        target: 2,
+        rewardLabel: '+1 Эпический осколок, +60 ⚡',
+        apply: () => {
+          grantShard('VOID', 1);
+          setEnergy((e) => Math.min(MAX_ENERGY, e + 60));
+        }
+      }
+    ];
+
+    return (
+      <div
+        style={{
+          width: '100vw',
+          height: '100dvh',
+          background: 'linear-gradient(180deg, #0f172a 0%, #090d16 100%)',
+          color: '#f8fafc',
+          padding: '8px 14px',
+          boxSizing: 'border-box',
+          fontFamily: 'system-ui, sans-serif',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 8,
+          overflowY: 'auto'
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <button
+            onClick={() => setScreen('MENU')}
+            style={{
+              background: '#1e293b',
+              color: '#fbbf24',
+              border: '1px solid #334155',
+              borderRadius: 7,
+              padding: '4px 10px',
+              fontWeight: 900,
+              fontSize: 11
+            }}
+          >
+            ← Меню
+          </button>
+          <span style={{ fontWeight: 900, fontSize: 13, color: '#fbbf24' }}>
+            МАГАЗИН РЕСУРСОВ И МИССИИ
+          </span>
+          <div style={{ display: 'flex', gap: 6, fontSize: 10, fontWeight: 800 }}>
+            <span>🪙 {silver.toLocaleString('ru-RU')}</span>
+            <span style={{ color: '#38bdf8' }}>💎 {gems}</span>
+            <span style={{ color: '#4ade80' }}>⚡ {energy}/{MAX_ENERGY}</span>
+            <span style={{ color: '#c084fc' }}>📘 {skillBooksPool}</span>
+            <span style={{ color: '#fde047' }}>✨ {forgeDust}</span>
+          </div>
+        </div>
+
+        {summonBanner && (
+          <div
+            style={{
+              background: 'rgba(251, 191, 36, 0.14)',
+              border: '1px solid #fbbf24',
+              borderRadius: 8,
+              padding: '5px 10px',
+              fontSize: 10,
+              color: '#fde047',
+              fontWeight: 700
+            }}
+          >
+            {summonBanner}
+          </div>
+        )}
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+          <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: 9 }}>
+            <div style={{ fontWeight: 900, fontSize: 11, color: '#4ade80' }}>Энергия и ключи</div>
+            <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 3 }}>
+              Быстрая заправка для походов в Кампанию, Боссов, Башню и на Кланового Босса.
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 8 }}>
+              <button
+                disabled={gems < 40 || energy >= MAX_ENERGY}
+                onClick={() => {
+                  setGems((g) => g - 40);
+                  setEnergy((e) => Math.min(MAX_ENERGY, e + 60));
+                  setSummonBanner('Заправлено +60 ⚡ энергии!');
+                }}
+                style={{
+                  background: '#1e293b',
+                  color: '#4ade80',
+                  border: '1px solid #334155',
+                  borderRadius: 7,
+                  padding: '5px 8px',
+                  fontSize: 9,
+                  fontWeight: 900,
+                  opacity: gems < 40 || energy >= MAX_ENERGY ? 0.5 : 1
+                }}
+              >
+                +60 ⚡ Энергии (40 💎)
+              </button>
+              <button
+                disabled={gems < 50 || cbKeys >= MAX_CB_KEYS}
+                onClick={() => {
+                  setGems((g) => g - 50);
+                  setCbKeys((k) => Math.min(MAX_CB_KEYS, k + 2));
+                  setSummonBanner('Получено +2 ключа Кланового Босса!');
+                }}
+                style={{
+                  background: '#1e293b',
+                  color: '#f43f5e',
+                  border: '1px solid #334155',
+                  borderRadius: 7,
+                  padding: '5px 8px',
+                  fontSize: 9,
+                  fontWeight: 900,
+                  opacity: gems < 50 || cbKeys >= MAX_CB_KEYS ? 0.5 : 1
+                }}
+              >
+                +2 Ключа КБ (50 💎)
+              </button>
+            </div>
+          </div>
+
+          <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: 9 }}>
+            <div style={{ fontWeight: 900, fontSize: 11, color: '#38bdf8' }}>Осколки призыва</div>
+            <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 3 }}>
+              Пополняй пул осколков под нужную редкость героев.
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 8 }}>
+              <button
+                disabled={gems < 60}
+                onClick={() => {
+                  setGems((g) => g - 60);
+                  grantShard('ANCIENT', 3);
+                  setSummonBanner('Куплено +3 Редких (Древних) осколка!');
+                }}
+                style={{
+                  background: '#1e293b',
+                  color: '#38bdf8',
+                  border: '1px solid #334155',
+                  borderRadius: 7,
+                  padding: '5px 8px',
+                  fontSize: 9,
+                  fontWeight: 900,
+                  opacity: gems < 60 ? 0.5 : 1
+                }}
+              >
+                +3 Редких осколка (60 💎)
+              </button>
+              <button
+                disabled={gems < 120}
+                onClick={() => {
+                  setGems((g) => g - 120);
+                  grantShard('VOID', 2);
+                  setSummonBanner('Куплено +2 Эпических осколка!');
+                }}
+                style={{
+                  background: '#1e293b',
+                  color: '#c084fc',
+                  border: '1px solid #334155',
+                  borderRadius: 7,
+                  padding: '5px 8px',
+                  fontSize: 9,
+                  fontWeight: 900,
+                  opacity: gems < 120 ? 0.5 : 1
+                }}
+              >
+                +2 Эпических осколка (120 💎)
+              </button>
+              <button
+                disabled={gems < 220}
+                onClick={() => {
+                  setGems((g) => g - 220);
+                  grantShard('MYTHIC', 1);
+                  setSummonBanner('Куплен +1 Легендарный осколок!');
+                }}
+                style={{
+                  background: '#1e293b',
+                  color: '#fbbf24',
+                  border: '1px solid #334155',
+                  borderRadius: 7,
+                  padding: '5px 8px',
+                  fontSize: 9,
+                  fontWeight: 900,
+                  opacity: gems < 220 ? 0.5 : 1
+                }}
+              >
+                +1 Легендарный осколок (220 💎)
+              </button>
+            </div>
+          </div>
+
+          <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: 9 }}>
+            <div style={{ fontWeight: 900, fontSize: 11, color: '#fbbf24' }}>Книги, пыль и серебро</div>
+            <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 3 }}>
+              Усиление навыков, перековка статов артефактов и серебро на прокачку.
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 8 }}>
+              <button
+                disabled={gems < 75}
+                onClick={() => {
+                  setGems((g) => g - 75);
+                  setSkillBooksPool((b) => b + 3);
+                  setSummonBanner('Получено +3 книги навыков!');
+                }}
+                style={{
+                  background: '#1e293b',
+                  color: '#c084fc',
+                  border: '1px solid #334155',
+                  borderRadius: 7,
+                  padding: '5px 8px',
+                  fontSize: 9,
+                  fontWeight: 900,
+                  opacity: gems < 75 ? 0.5 : 1
+                }}
+              >
+                +3 Книги навыков (75 💎)
+              </button>
+              <button
+                disabled={gems < 55}
+                onClick={() => {
+                  setGems((g) => g - 55);
+                  setForgeDust((d) => d + 60);
+                  setSummonBanner('Получено +60 пыли перековки!');
+                }}
+                style={{
+                  background: '#1e293b',
+                  color: '#fde047',
+                  border: '1px solid #334155',
+                  borderRadius: 7,
+                  padding: '5px 8px',
+                  fontSize: 9,
+                  fontWeight: 900,
+                  opacity: gems < 55 ? 0.5 : 1
+                }}
+              >
+                +60 Пыли кузницы (55 💎)
+              </button>
+              <button
+                disabled={gems < 50}
+                onClick={() => {
+                  setGems((g) => g - 50);
+                  setSilver((s) => s + 2500);
+                  setSummonBanner('Получено +2 500 серебра!');
+                }}
+                style={{
+                  background: '#1e293b',
+                  color: '#fbbf24',
+                  border: '1px solid #334155',
+                  borderRadius: 7,
+                  padding: '5px 8px',
+                  fontSize: 9,
+                  fontWeight: 900,
+                  opacity: gems < 50 ? 0.5 : 1
+                }}
+              >
+                +2 500 Серебра (50 💎)
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: 9 }}>
+          <div style={{ fontWeight: 900, fontSize: 11, color: '#38bdf8', marginBottom: 6 }}>
+            Задачи и контракты прогресса
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+            {missions.map((m) => {
+              const claimed = claimedMissionIds.includes(m.id);
+              const ready = !claimed && m.cur >= m.target;
+              return (
+                <div
+                  key={m.id}
+                  style={{
+                    background: '#090d16',
+                    border: '1px solid #1e293b',
+                    borderRadius: 8,
+                    padding: 7,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    fontSize: 9
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 900, color: '#f8fafc' }}>{m.title}</div>
+                    <div style={{ color: '#94a3b8', marginTop: 2 }}>
+                      Прогресс: {Math.min(m.cur, m.target)}/{m.target} • {m.rewardLabel}
+                    </div>
+                  </div>
+                  <button
+                    disabled={!ready}
+                    onClick={() =>
+                      claimMissionReward(m.id, m.cur, m.target, m.apply, m.rewardLabel)
+                    }
+                    style={{
+                      marginTop: 6,
+                      background: claimed ? '#1e293b' : ready ? '#4ade80' : '#1e293b',
+                      color: claimed ? '#64748b' : ready ? '#090d16' : '#94a3b8',
+                      border: 'none',
+                      borderRadius: 6,
+                      padding: '4px 6px',
+                      fontWeight: 900,
+                      fontSize: 9
+                    }}
+                  >
+                    {claimed ? 'Получено ✓' : ready ? 'Забрать награду' : 'В процессе'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (screen === 'BACKUP') {
     const currentSnapshot = JSON.stringify(getCurrentSnapshot());
 
@@ -1337,6 +1827,12 @@ export default function App() {
       try {
         const parsed = JSON.parse(backupText);
         if (typeof parsed.silver === 'number') setSilver(parsed.silver);
+        if (typeof parsed.gems === 'number') setGems(parsed.gems);
+        if (typeof parsed.energy === 'number') setEnergy(parsed.energy);
+        if (typeof parsed.cbKeys === 'number') setCbKeys(parsed.cbKeys);
+        if (typeof parsed.skillBooksPool === 'number') setSkillBooksPool(parsed.skillBooksPool);
+        if (typeof parsed.forgeDust === 'number') setForgeDust(parsed.forgeDust);
+        if (typeof parsed.arenaRating === 'number') setArenaRating(parsed.arenaRating);
         if (typeof parsed.ancientShards === 'number') setAncientShards(parsed.ancientShards);
         if (typeof parsed.voidShards === 'number') setVoidShards(parsed.voidShards);
         if (typeof parsed.mythicShards === 'number') setMythicShards(parsed.mythicShards);
@@ -1470,12 +1966,12 @@ export default function App() {
     const heroFull = getHeroFullStats(targetHero, artifacts);
     const forgeCost =
       forgeRarity === 'MYTHIC'
-        ? 2200
+        ? 2000
         : forgeRarity === 'LEGENDARY'
-        ? 1400
+        ? 1250
         : forgeRarity === 'EPIC'
-        ? 850
-        : 450;
+        ? 750
+        : 400;
 
     const filteredArtifacts = artifacts.filter((a) => {
       if (gearSlotFilter !== 'ALL' && a.slot !== gearSlotFilter) return false;
@@ -1578,6 +2074,7 @@ export default function App() {
                 Снять весь шмот
               </button>
             )}
+            <div style={{ fontSize: 10, fontWeight: 800, color: '#fde047' }}>✨ {forgeDust}</div>
             <div style={{ fontSize: 11, fontWeight: 800 }}>🪙 {silver.toLocaleString('ru-RU')}</div>
           </div>
         </div>
@@ -1773,7 +2270,7 @@ export default function App() {
             const setDef = GEAR_SET_MAP[art.set] || GEAR_SETS[0];
             const equippedHere = art.equippedBy === targetHero.instanceId;
             const equippedElsewhere = art.equippedBy && art.equippedBy !== targetHero.instanceId;
-            const upCost = 220 + (art.level - 1) * 140;
+            const upCost = 200 + (art.level - 1) * 125;
 
             return (
               <div
@@ -1807,7 +2304,7 @@ export default function App() {
                         <button
                           key={`${sub.key}_${sIdx}`}
                           onClick={() => rerollSubStat(art.id, sIdx)}
-                          title="Перероллить доп. стат (450 серебра)"
+                          title="Перероллить доп. стат (25 пыли)"
                           style={{
                             background: '#090d16',
                             color: '#fde047',
@@ -1818,7 +2315,7 @@ export default function App() {
                             fontWeight: 700
                           }}
                         >
-                          {sub.label} +{sub.value} ↻
+                          {sub.label} +{sub.value} ↻25✨
                         </button>
                       ))}
                     </div>
@@ -1988,7 +2485,8 @@ export default function App() {
               )}
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 5, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+
+          <div style={{ display: 'flex', gap: 4, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <button
               onClick={() => setScreen('ROSTER')}
               style={{
@@ -1996,7 +2494,7 @@ export default function App() {
                 color: '#fbbf24',
                 border: '1px solid #475569',
                 borderRadius: 7,
-                padding: '4px 8px',
+                padding: '4px 7px',
                 fontSize: 10,
                 fontWeight: 900
               }}
@@ -2010,12 +2508,26 @@ export default function App() {
                 color: '#4ade80',
                 border: '1px solid #475569',
                 borderRadius: 7,
-                padding: '4px 8px',
+                padding: '4px 7px',
                 fontSize: 10,
                 fontWeight: 900
               }}
             >
               Кузница ({artifacts.length})
+            </button>
+            <button
+              onClick={() => setScreen('SHOP')}
+              style={{
+                background: '#1e293b',
+                color: '#38bdf8',
+                border: '1px solid #475569',
+                borderRadius: 7,
+                padding: '4px 7px',
+                fontSize: 10,
+                fontWeight: 900
+              }}
+            >
+              Магазин/Задачи
             </button>
             <button
               onClick={() => setScreen('BACKUP')}
@@ -2024,43 +2536,76 @@ export default function App() {
                 color: '#cbd5e1',
                 border: '1px solid #475569',
                 borderRadius: 7,
-                padding: '4px 8px',
+                padding: '4px 7px',
                 fontSize: 10,
                 fontWeight: 800
               }}
             >
               Сейв
             </button>
-            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 7, padding: '4px 7px', fontSize: 10, fontWeight: 800 }}>
-              🪙 {silver.toLocaleString('ru-RU')}
-            </div>
-            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 7, padding: '4px 7px', fontSize: 10, fontWeight: 800, color: '#38bdf8' }}>
-              🔹 {ancientShards}
-            </div>
-            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 7, padding: '4px 7px', fontSize: 10, fontWeight: 800, color: '#c084fc' }}>
-              🟣 {voidShards}
-            </div>
-            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 7, padding: '4px 7px', fontSize: 10, fontWeight: 800, color: '#fbbf24' }}>
-              🟡 {mythicShards}
-            </div>
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, margin: '6px 0' }}>
+        <div
+          style={{
+            display: 'flex',
+            gap: 8,
+            flexWrap: 'wrap',
+            background: 'rgba(15, 23, 42, 0.85)',
+            border: '1px solid #1e293b',
+            borderRadius: 8,
+            padding: '4px 10px',
+            marginTop: 5,
+            fontSize: 10,
+            fontWeight: 800
+          }}
+        >
+          <span>🪙 {silver.toLocaleString('ru-RU')}</span>
+          <span style={{ color: '#38bdf8' }}>💎 {gems}</span>
+          <span style={{ color: '#4ade80' }}>⚡ {energy}/{MAX_ENERGY}</span>
+          <span style={{ color: '#f43f5e' }}>🗝 {cbKeys}/{MAX_CB_KEYS}</span>
+          <span style={{ color: '#c084fc' }}>📘 {skillBooksPool}</span>
+          <span style={{ color: '#fde047' }}>✨ {forgeDust}</span>
+          <span style={{ color: '#38bdf8' }}>🔹 {ancientShards}</span>
+          <span style={{ color: '#c084fc' }}>🟣 {voidShards}</span>
+          <span style={{ color: '#fbbf24' }}>🟡 {mythicShards}</span>
+        </div>
+
+        {summonBanner && (
+          <div
+            style={{
+              background: 'rgba(251, 191, 36, 0.12)',
+              border: '1px solid rgba(251, 191, 36, 0.5)',
+              borderRadius: 7,
+              padding: '3px 9px',
+              marginTop: 5,
+              fontSize: 9,
+              color: '#fde047',
+              fontWeight: 700,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis'
+            }}
+          >
+            {summonBanner}
+          </div>
+        )}
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 7, margin: '6px 0' }}>
           <div
             style={{
               background: 'rgba(15, 23, 42, 0.92)',
               border: '1px solid #334155',
               borderRadius: 10,
-              padding: 8,
+              padding: 7,
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between'
             }}
           >
             <div>
-              <div style={{ fontSize: 12, fontWeight: 900, color: '#fbbf24' }}>КАМПАНИЯ</div>
-              <div style={{ display: 'flex', gap: 3, marginTop: 4 }}>
+              <div style={{ fontSize: 11, fontWeight: 900, color: '#fbbf24' }}>КАМПАНИЯ</div>
+              <div style={{ display: 'flex', gap: 2, marginTop: 3, flexWrap: 'wrap' }}>
                 {(['NORMAL', 'HARD', 'NIGHTMARE'] as CampaignDifficulty[]).map((df) => (
                   <button
                     key={df}
@@ -2070,7 +2615,7 @@ export default function App() {
                       color: difficulty === df ? '#090d16' : '#cbd5e1',
                       border: '1px solid #334155',
                       borderRadius: 5,
-                      padding: '1px 5px',
+                      padding: '1px 4px',
                       fontSize: 8,
                       fontWeight: 900
                     }}
@@ -2079,7 +2624,7 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 4 }}>Этап {stage}/10 • 2 волны</div>
+              <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 4 }}>Этап {stage}/10 • 12 ⚡</div>
             </div>
             <button
               onClick={() => startBattle('CAMPAIGN', stage, 1)}
@@ -2089,9 +2634,9 @@ export default function App() {
                 color: '#090d16',
                 border: 'none',
                 borderRadius: 7,
-                padding: '6px 8px',
+                padding: '5px 6px',
                 fontWeight: 900,
-                fontSize: 10
+                fontSize: 9
               }}
             >
               БОЙ (ЭТАП {stage})
@@ -2103,15 +2648,15 @@ export default function App() {
               background: 'rgba(15, 23, 42, 0.92)',
               border: '1px solid #1e3a8a',
               borderRadius: 10,
-              padding: 8,
+              padding: 7,
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between'
             }}
           >
             <div>
-              <div style={{ fontSize: 12, fontWeight: 900, color: '#38bdf8' }}>ВЫБОР БОССА</div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, marginTop: 4 }}>
+              <div style={{ fontSize: 11, fontWeight: 900, color: '#38bdf8' }}>БОССЫ</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 2, marginTop: 3 }}>
                 {BOSS_PROFILES.map((bp) => (
                   <button
                     key={bp.id}
@@ -2121,7 +2666,7 @@ export default function App() {
                       color: selectedBoss === bp.id ? '#090d16' : '#cbd5e1',
                       border: `1px solid ${bp.color}88`,
                       borderRadius: 5,
-                      padding: '2px 5px',
+                      padding: '1px 4px',
                       fontSize: 8,
                       fontWeight: 900
                     }}
@@ -2130,8 +2675,8 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              <div style={{ fontSize: 9, color: '#fbbf24', marginTop: 4 }}>
-                {curBossProf.lootLabel} (Ур.{bossTier})
+              <div style={{ fontSize: 8, color: '#fbbf24', marginTop: 3 }}>
+                {curBossProf.lootLabel} (Ур.{bossTier} • 14 ⚡)
               </div>
             </div>
             <button
@@ -2142,9 +2687,9 @@ export default function App() {
                 color: '#090d16',
                 border: 'none',
                 borderRadius: 7,
-                padding: '6px 8px',
+                padding: '5px 6px',
                 fontWeight: 900,
-                fontSize: 10
+                fontSize: 9
               }}
             >
               БИТЬ БОССА
@@ -2156,19 +2701,19 @@ export default function App() {
               background: 'rgba(15, 23, 42, 0.92)',
               border: '1px solid #581c87',
               borderRadius: 10,
-              padding: 8,
+              padding: 7,
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between'
             }}
           >
             <div>
-              <div style={{ fontSize: 12, fontWeight: 900, color: '#c084fc' }}>БАШНЯ</div>
-              <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 2 }}>
-                Этаж {towerFloor}/20 • {getTowerModifier(towerFloor).label}
+              <div style={{ fontSize: 11, fontWeight: 900, color: '#c084fc' }}>БАШНЯ</div>
+              <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 2 }}>
+                Этаж {towerFloor}/20 • 14 ⚡
               </div>
-              <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 2 }}>
-                Осколки по шансу с каждого босса
+              <div style={{ fontSize: 8, color: '#94a3b8', marginTop: 2 }}>
+                {getTowerModifier(towerFloor).label}
               </div>
             </div>
             <button
@@ -2179,9 +2724,9 @@ export default function App() {
                 color: '#090d16',
                 border: 'none',
                 borderRadius: 7,
-                padding: '6px 8px',
+                padding: '5px 6px',
                 fontWeight: 900,
-                fontSize: 10
+                fontSize: 9
               }}
             >
               ШТУРМ ({towerFloor} ЭТ.)
@@ -2191,21 +2736,58 @@ export default function App() {
           <div
             style={{
               background: 'rgba(15, 23, 42, 0.92)',
-              border: '1px solid #7f1d1d',
+              border: '1px solid #0e7490',
               borderRadius: 10,
-              padding: 8,
+              padding: 7,
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between'
             }}
           >
             <div>
-              <div style={{ fontSize: 12, fontWeight: 900, color: '#f43f5e' }}>КЛАН БОСС</div>
-              <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 2 }}>
+              <div style={{ fontSize: 11, fontWeight: 900, color: '#22d3ee' }}>АРЕНА</div>
+              <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 2 }}>
+                Рейтинг: {arenaRating} • 10 ⚡
+              </div>
+              <div style={{ fontSize: 8, color: '#94a3b8', marginTop: 2 }}>
+                Дуэль 4х4 за очки, пыль и 💎
+              </div>
+            </div>
+            <button
+              onClick={() => startBattle('ARENA', 1)}
+              style={{
+                marginTop: 6,
+                background: '#22d3ee',
+                color: '#090d16',
+                border: 'none',
+                borderRadius: 7,
+                padding: '5px 6px',
+                fontWeight: 900,
+                fontSize: 9
+              }}
+            >
+              БОЙ АРЕНЫ
+            </button>
+          </div>
+
+          <div
+            style={{
+              background: 'rgba(15, 23, 42, 0.92)',
+              border: '1px solid #7f1d1d',
+              borderRadius: 10,
+              padding: 7,
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between'
+            }}
+          >
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 900, color: '#f43f5e' }}>КЛАН БОСС</div>
+              <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 2 }}>
                 Рекорд: {bestBossDamage.toLocaleString('ru-RU')}
               </div>
-              <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 2 }}>
-                Ярость каждые 3 хода
+              <div style={{ fontSize: 8, color: '#94a3b8', marginTop: 2 }}>
+                Ключей: {cbKeys}/{MAX_CB_KEYS} • Ярость /3 ход
               </div>
             </div>
             <button
@@ -2216,9 +2798,9 @@ export default function App() {
                 color: '#fff',
                 border: 'none',
                 borderRadius: 7,
-                padding: '6px 8px',
+                padding: '5px 6px',
                 fontWeight: 900,
-                fontSize: 10
+                fontSize: 9
               }}
             >
               АТАКОВАТЬ КБ
@@ -2227,7 +2809,7 @@ export default function App() {
         </div>
 
         <div style={{ fontSize: 9, color: '#64748b', textAlign: 'center' }}>
-          300 уникальных моделей • 50 сетов • 7 слотов • Мифики (+20% по &lt;40% HP) • Быстрый фарм
+          50 улучшений: 6 валют и ресурсов • Арена • Миссии и магазин • Книги навыков • Перековка за пыль • 300 героев
         </div>
       </div>
     );
@@ -2276,7 +2858,7 @@ export default function App() {
               ← Меню
             </button>
             <span style={{ fontWeight: 900, fontSize: 12 }}>
-              РОСТЕР ({roster.length} открыто / 300 в базе) • Пачка {activePresetIdx + 1}: {teamIds.length}/4
+              РОСТЕР ({roster.length} открыто / 300) • Пачка {activePresetIdx + 1}: {teamIds.length}/4 • 📘 {skillBooksPool}
             </span>
           </div>
 
@@ -2383,9 +2965,8 @@ export default function App() {
             const rarityInfo = RARITY_LABELS[stats.tpl.rarity];
             const prio: AutoPriority = h.autoPriority || 'SMART';
             const inTeam = teamIds.includes(h.instanceId);
-            const upCost = 220 + h.level * 95;
-            const starCost = 800 + (h.rank - 3) * 600;
-            const bookCost = 500 + (h.skillBooks || 0) * 250;
+            const upCost = 200 + h.level * 85;
+            const starCost = 700 + (h.rank - 3) * 500;
 
             return (
               <div
@@ -2518,7 +3099,7 @@ export default function App() {
                   </button>
                   {(h.skillBooks || 0) < 8 && (
                     <button
-                      disabled={silver < bookCost}
+                      disabled={skillBooksPool <= 0}
                       onClick={() => upgradeSkillBooks(h.instanceId)}
                       style={{
                         background: '#0f172a',
@@ -2528,10 +3109,10 @@ export default function App() {
                         padding: '3px 6px',
                         fontSize: 9,
                         fontWeight: 800,
-                        opacity: silver < bookCost ? 0.5 : 1
+                        opacity: skillBooksPool <= 0 ? 0.5 : 1
                       }}
                     >
-                      Книга ({bookCost})
+                      Книга (1📘)
                     </button>
                   )}
                   {h.rank < 6 && (
@@ -2636,6 +3217,8 @@ export default function App() {
           <span style={{ color: '#38bdf8', fontWeight: 900, fontSize: 11, whiteSpace: 'nowrap' }}>
             {mode === 'CLAN_BOSS'
               ? `УРОН: ${totalBossDamage.toLocaleString('ru-RU')} (Яр.${Math.floor(bossTurnsCount / 3)})`
+              : mode === 'ARENA'
+              ? `АРЕНА (${arenaRating})`
               : mode === 'BOSS_SELECT'
               ? `БОСС УР.${bossTier}`
               : mode === 'TOWER'
