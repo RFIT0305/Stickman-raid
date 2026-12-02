@@ -1,5 +1,14 @@
 export type Affinity = 'FORCE' | 'MAGIC' | 'SPIRIT' | 'VOID';
-export type WeaponType = 'GREATSWORD' | 'STAFF' | 'DAGGERS' | 'SHIELD_MACE';
+export type CharacterModel =
+  | 'VALKYR'
+  | 'BORG'
+  | 'VEX'
+  | 'KELVIN'
+  | 'SERAPH'
+  | 'MORT'
+  | 'NIX'
+  | 'BASTION';
+
 export type EffectType = 'DEF_DOWN' | 'ATK_UP' | 'POISON' | 'STUN' | 'SPD_UP' | 'SHIELD';
 export type BattleMode = 'CAMPAIGN' | 'DUNGEON' | 'CLAN_BOSS';
 export type Rarity = 'RARE' | 'EPIC' | 'LEGENDARY';
@@ -10,7 +19,6 @@ export interface ActiveEffect {
   type: EffectType;
   turns: number;
   isDebuff: boolean;
-  shieldValue?: number;
 }
 
 export interface SkillTemplate {
@@ -31,7 +39,7 @@ export interface SkillTemplate {
   };
   tmChange?: number;
   healPercent?: number;
-  detonatePoisons?: boolean; // Взрывает висящие на цели яды
+  detonatePoisons?: boolean;
 }
 
 export interface Skill extends SkillTemplate {
@@ -46,7 +54,7 @@ export interface HeroTemplate {
   passiveHint: string;
   rarity: Rarity;
   affinity: Affinity;
-  weapon: WeaponType;
+  model: CharacterModel;
   color: string;
   baseHp: number;
   baseAtk: number;
@@ -64,14 +72,14 @@ export interface Artifact {
   name: string;
   slot: GearSlot;
   set: GearSet;
-  level: number; // 1..12
+  level: number;
   flatAtk: number;
   flatHp: number;
   flatDef: number;
   bonusSpd: number;
   bonusCritDmg: number;
   bonusAcc: number;
-  equippedBy?: string; // instanceId героя
+  equippedBy?: string;
 }
 
 export interface OwnedHero {
@@ -91,7 +99,7 @@ export interface BattleUnit {
   lifestealPct?: number;
   team: 'PLAYER' | 'ENEMY';
   affinity: Affinity;
-  weapon: WeaponType;
+  model: CharacterModel;
   color: string;
   maxHp: number;
   currentHp: number;
@@ -125,15 +133,15 @@ export const GEAR_SLOT_LABELS: Record<GearSlot, string> = {
 
 export const HERO_CATALOG: HeroTemplate[] = [
   {
-    baseId: 'arbiter',
-    name: 'Арбитр',
+    baseId: 'valkyr',
+    name: 'Валькир',
     role: 'Заливщик',
-    passiveName: 'Воля Света',
+    passiveName: 'Крыло Ветра',
     passiveHint: 'Атака заливает +10% ход союзнику с наименьшим TM',
     rarity: 'LEGENDARY',
-    affinity: 'VOID',
-    weapon: 'STAFF',
-    color: '#a855f7',
+    affinity: 'MAGIC',
+    model: 'VALKYR',
+    color: '#38bdf8',
     baseHp: 2800,
     baseAtk: 195,
     baseDef: 165,
@@ -145,9 +153,9 @@ export const HERO_CATALOG: HeroTemplate[] = [
     skills: [
       {
         id: 'a1',
-        name: 'Луч Света',
+        name: 'Рунный Выпад',
         effectHint: '1 цель • Хил 12%',
-        description: 'Атакует цель и лечит самого раненого союзника на 12% макс. HP.',
+        description: 'Бьёт копьём и лечит самого раненого союзника на 12% макс. HP.',
         cooldown: 0,
         targetType: 'SINGLE_ENEMY',
         multiplier: 2.3,
@@ -155,9 +163,9 @@ export const HERO_CATALOG: HeroTemplate[] = [
       },
       {
         id: 'a2',
-        name: 'Ускорение',
+        name: 'Попутный Вихрь',
         effectHint: 'Всем • +30% SPD (2х)',
-        description: 'Накладывает +30% скорости на всю команду на 2 хода.',
+        description: 'Даёт всей команде +30% скорости на 2 хода.',
         cooldown: 3,
         targetType: 'ALL_ALLIES',
         multiplier: 0,
@@ -165,9 +173,9 @@ export const HERO_CATALOG: HeroTemplate[] = [
       },
       {
         id: 'a3',
-        name: 'Зов Битвы',
+        name: 'Горн Штурма',
         effectHint: 'Всем • +25% ход, +ATK',
-        description: 'Заливает +25% шкалы хода и даёт +50% атаки всем союзникам.',
+        description: 'Заливает +25% шкалы хода и вешает +50% атаки на всю команду.',
         cooldown: 4,
         targetType: 'ALL_ALLIES',
         multiplier: 0,
@@ -177,15 +185,15 @@ export const HERO_CATALOG: HeroTemplate[] = [
     ]
   },
   {
-    baseId: 'tayrel',
-    name: 'Тайрел',
+    baseId: 'borg',
+    name: 'Борг Железный',
     role: 'Разлом брони',
-    passiveName: 'Железный Устой',
+    passiveName: 'Тяжёлый Шаг',
     passiveHint: '+15% к шансу наложения дебаффов',
     rarity: 'EPIC',
-    affinity: 'MAGIC',
-    weapon: 'SHIELD_MACE',
-    color: '#3b82f6',
+    affinity: 'FORCE',
+    model: 'BORG',
+    color: '#ef4444',
     baseHp: 3100,
     baseAtk: 220,
     baseDef: 215,
@@ -197,9 +205,9 @@ export const HERO_CATALOG: HeroTemplate[] = [
     skills: [
       {
         id: 'a1',
-        name: 'Срез хода',
+        name: 'Удар Обухом',
         effectHint: '1 цель x2 • -15% ход',
-        description: '2 удара по врагу и срез 15% шкалы хода цели.',
+        description: '2 удара молотом и срез 15% шкалы хода цели.',
         cooldown: 0,
         targetType: 'SINGLE_ENEMY',
         multiplier: 1.45,
@@ -208,9 +216,9 @@ export const HERO_CATALOG: HeroTemplate[] = [
       },
       {
         id: 'a2',
-        name: 'Раскол Брони',
+        name: 'Раскол Плит',
         effectHint: 'AOE • -60% DEF (2х)',
-        description: 'Атакует всех врагов и вешает Разлом брони (-60% защиты) на 2 хода.',
+        description: 'Бьёт всех врагов и накладывает Разлом брони (-60% защиты) на 2 хода.',
         cooldown: 3,
         targetType: 'ALL_ENEMIES',
         multiplier: 2.2,
@@ -218,9 +226,9 @@ export const HERO_CATALOG: HeroTemplate[] = [
       },
       {
         id: 'a3',
-        name: 'Оглушение',
+        name: 'Оглушающий Гром',
         effectHint: '1 цель • Стан (1х)',
-        description: 'Сильный удар по цели с наложением Оглушения на 1 ход.',
+        description: 'Мощный удар по цели с шансом оглушить на 1 ход.',
         cooldown: 4,
         targetType: 'SINGLE_ENEMY',
         multiplier: 3.6,
@@ -229,15 +237,15 @@ export const HERO_CATALOG: HeroTemplate[] = [
     ]
   },
   {
-    baseId: 'gnishak',
-    name: 'Гнишак',
+    baseId: 'vex',
+    name: 'Векс',
     role: 'Ядовик',
-    passiveName: 'Чумная Кровь',
-    passiveHint: 'Яды наносят на 25% больше урона по цели с -DEF',
+    passiveName: 'Токсин в Крови',
+    passiveHint: 'Яды бьют на 25% сильнее по цели с -DEF',
     rarity: 'LEGENDARY',
-    affinity: 'FORCE',
-    weapon: 'DAGGERS',
-    color: '#ef4444',
+    affinity: 'SPIRIT',
+    model: 'VEX',
+    color: '#22c55e',
     baseHp: 2550,
     baseAtk: 285,
     baseDef: 145,
@@ -249,9 +257,9 @@ export const HERO_CATALOG: HeroTemplate[] = [
     skills: [
       {
         id: 'a1',
-        name: 'Яд. Клинки',
+        name: 'Двойной Порез',
         effectHint: '1 цель x2 • Яд 5% (2х)',
-        description: '2 удара и шанс 80% повесить Яд (5% макс. HP в ход) на 2 хода.',
+        description: '2 удара клинками и шанс 80% повесить Яд (5% макс. HP в ход) на 2 хода.',
         cooldown: 0,
         targetType: 'SINGLE_ENEMY',
         multiplier: 1.35,
@@ -260,7 +268,7 @@ export const HERO_CATALOG: HeroTemplate[] = [
       },
       {
         id: 'a2',
-        name: 'Чумной Вихрь',
+        name: 'Тёмный Шлейф',
         effectHint: 'AOE • Яд 5% всем (2х)',
         description: 'Массовая атака с шансом 85% повесить Яд на всех врагов на 2 хода.',
         cooldown: 3,
@@ -270,9 +278,9 @@ export const HERO_CATALOG: HeroTemplate[] = [
       },
       {
         id: 'a3',
-        name: 'Крысиный Пир',
+        name: 'Тройной Укол',
         effectHint: '1 цель x3 • Яд 5% (2х)',
-        description: '3 удара по цели, каждый с шансом 85% повесить Яд.',
+        description: '3 быстрых удара по цели, каждый с шансом 85% повесить Яд.',
         cooldown: 4,
         targetType: 'SINGLE_ENEMY',
         multiplier: 1.55,
@@ -282,15 +290,15 @@ export const HERO_CATALOG: HeroTemplate[] = [
     ]
   },
   {
-    baseId: 'trunda',
-    name: 'Трунда',
+    baseId: 'kelvin',
+    name: 'Кельвин',
     role: 'Нюкер / ДД',
-    passiveName: 'Ярость Кузни',
+    passiveName: 'Тёмный Резонанс',
     passiveHint: '+20% урона по целям с Разломом брони',
     rarity: 'LEGENDARY',
-    affinity: 'SPIRIT',
-    weapon: 'GREATSWORD',
-    color: '#22c55e',
+    affinity: 'VOID',
+    model: 'KELVIN',
+    color: '#a855f7',
     baseHp: 2450,
     baseAtk: 345,
     baseDef: 150,
@@ -302,17 +310,17 @@ export const HERO_CATALOG: HeroTemplate[] = [
     skills: [
       {
         id: 'a1',
-        name: 'Рассечение',
+        name: 'Кромсающий Удар',
         effectHint: '1 цель • Удар ДД',
-        description: 'Базовый удар двуручным мечом с хорошим множителем.',
+        description: 'Базовый сильный удар двуручным клинком.',
         cooldown: 0,
         targetType: 'SINGLE_ENEMY',
         multiplier: 2.7
       },
       {
         id: 'a2',
-        name: 'Молот Гнева',
-        effectHint: '1 цель • Сильный крит',
+        name: 'Казнь Бездны',
+        effectHint: '1 цель • Взрывной крит',
         description: 'Тяжёлый удар по одной цели для добивания.',
         cooldown: 3,
         targetType: 'SINGLE_ENEMY',
@@ -320,7 +328,7 @@ export const HERO_CATALOG: HeroTemplate[] = [
       },
       {
         id: 'a3',
-        name: 'Кузница Бури',
+        name: 'Буря Клинков',
         effectHint: 'AOE x2 • Масс-урон',
         description: '2 массовых удара по всем врагам.',
         cooldown: 4,
@@ -331,15 +339,15 @@ export const HERO_CATALOG: HeroTemplate[] = [
     ]
   },
   {
-    baseId: 'apostol',
-    name: 'Апостол',
+    baseId: 'seraph',
+    name: 'Серафим',
     role: 'Лекарь',
-    passiveName: 'Милосердие',
+    passiveName: 'Светлый Покров',
     passiveHint: 'Лечение усилено на +15%',
     rarity: 'EPIC',
     affinity: 'MAGIC',
-    weapon: 'STAFF',
-    color: '#38bdf8',
+    model: 'SERAPH',
+    color: '#facc15',
     baseHp: 3250,
     baseAtk: 185,
     baseDef: 185,
@@ -351,9 +359,9 @@ export const HERO_CATALOG: HeroTemplate[] = [
     skills: [
       {
         id: 'a1',
-        name: 'Исцеление',
+        name: 'Импульс Света',
         effectHint: '1 цель • Хил 15%',
-        description: 'Атакует врага и лечит самого раненого союзника на 15% HP.',
+        description: 'Атакует цель и лечит самого раненого союзника на 15% HP.',
         cooldown: 0,
         targetType: 'SINGLE_ENEMY',
         multiplier: 2.0,
@@ -361,7 +369,7 @@ export const HERO_CATALOG: HeroTemplate[] = [
       },
       {
         id: 'a2',
-        name: 'Благословение',
+        name: 'Волна Исцеления',
         effectHint: 'Всем • Хил 22%, +ATK',
         description: 'Лечит всю команду на 22% HP и даёт +50% атаки на 2 хода.',
         cooldown: 3,
@@ -372,7 +380,7 @@ export const HERO_CATALOG: HeroTemplate[] = [
       },
       {
         id: 'a3',
-        name: 'Прилив Сил',
+        name: 'Ритм Потока',
         effectHint: 'Всем • +20% ход, +SPD',
         description: 'Заливает +20% шкалы хода и даёт +30% скорости всем союзникам.',
         cooldown: 4,
@@ -384,15 +392,15 @@ export const HERO_CATALOG: HeroTemplate[] = [
     ]
   },
   {
-    baseId: 'kyle',
-    name: 'Кайл',
+    baseId: 'mort',
+    name: 'Морт',
     role: 'Контроллер / ДД',
-    passiveName: 'Холодный Расчёт',
+    passiveName: 'Жнец Темпа',
     passiveHint: 'При крите заливает себе +10% шкалы хода',
     rarity: 'LEGENDARY',
     affinity: 'VOID',
-    weapon: 'GREATSWORD',
-    color: '#f59e0b',
+    model: 'MORT',
+    color: '#c084fc',
     baseHp: 2700,
     baseAtk: 305,
     baseDef: 170,
@@ -404,7 +412,7 @@ export const HERO_CATALOG: HeroTemplate[] = [
     skills: [
       {
         id: 'a1',
-        name: 'Удар Края',
+        name: 'Взмах Косы',
         effectHint: '1 цель • -15% ход',
         description: 'Атакует цель и срезает 15% её шкалы хода.',
         cooldown: 0,
@@ -414,7 +422,7 @@ export const HERO_CATALOG: HeroTemplate[] = [
       },
       {
         id: 'a2',
-        name: 'Разлом Тьмы',
+        name: 'Проклятие Брони',
         effectHint: 'AOE • -60% DEF (2х)',
         description: 'Бьёт всех врагов и с шансом 85% вешает Разлом брони на 2 хода.',
         cooldown: 3,
@@ -424,7 +432,7 @@ export const HERO_CATALOG: HeroTemplate[] = [
       },
       {
         id: 'a3',
-        name: 'Шок Волновой',
+        name: 'Волна Ужаса',
         effectHint: 'AOE • Стан всем (1х)',
         description: 'Массовый удар с шансом 75% оглушить всех врагов на 1 ход.',
         cooldown: 4,
@@ -435,14 +443,14 @@ export const HERO_CATALOG: HeroTemplate[] = [
     ]
   },
   {
-    baseId: 'toxin',
-    name: 'Токсин',
+    baseId: 'nix',
+    name: 'Никс',
     role: 'Подрывник ядов',
-    passiveName: 'Едкая Среда',
+    passiveName: 'Детонация Склянок',
     passiveHint: 'Взрывает яды на цели за 4% макс. HP за стак',
     rarity: 'EPIC',
     affinity: 'SPIRIT',
-    weapon: 'DAGGERS',
+    model: 'NIX',
     color: '#84cc16',
     baseHp: 2600,
     baseAtk: 270,
@@ -455,7 +463,7 @@ export const HERO_CATALOG: HeroTemplate[] = [
     skills: [
       {
         id: 'a1',
-        name: 'Токсин. Укол',
+        name: 'Отрава в Клинке',
         effectHint: '1 цель • Яд 5% (2х)',
         description: 'Атакует цель и с шансом 85% вешает Яд на 2 хода.',
         cooldown: 0,
@@ -465,7 +473,7 @@ export const HERO_CATALOG: HeroTemplate[] = [
       },
       {
         id: 'a2',
-        name: 'Детонация',
+        name: 'Взрыв Реагента',
         effectHint: '1 цель • Взрыв ядов!',
         description: 'Бьёт цель и мгновенно взрывает все висящие на ней яды.',
         cooldown: 3,
@@ -475,7 +483,7 @@ export const HERO_CATALOG: HeroTemplate[] = [
       },
       {
         id: 'a3',
-        name: 'Облако Спор',
+        name: 'Туман Алхимии',
         effectHint: 'AOE • Яд 5% всем (2х)',
         description: 'Бьёт всех врагов и вешает Яд с шансом 80% на 2 хода.',
         cooldown: 4,
@@ -486,15 +494,15 @@ export const HERO_CATALOG: HeroTemplate[] = [
     ]
   },
   {
-    baseId: 'aegis',
-    name: 'Эгида',
+    baseId: 'bastion',
+    name: 'Бастион',
     role: 'Щитовик',
-    passiveName: 'Каменный Бастион',
-    passiveHint: 'Даёт щит союзнику с наименьшим HP при своём ходе',
+    passiveName: 'Каменный Оплот',
+    passiveHint: 'Даёт себе щит при своём ходе',
     rarity: 'EPIC',
     affinity: 'FORCE',
-    weapon: 'SHIELD_MACE',
-    color: '#f97316',
+    model: 'BASTION',
+    color: '#fb923c',
     baseHp: 3450,
     baseAtk: 190,
     baseDef: 230,
@@ -506,7 +514,7 @@ export const HERO_CATALOG: HeroTemplate[] = [
     skills: [
       {
         id: 'a1',
-        name: 'Удар Щитом',
+        name: 'Таран Щитом',
         effectHint: '1 цель • -15% ход',
         description: 'Бьёт цель и срезает 15% её шкалы хода.',
         cooldown: 0,
@@ -516,7 +524,7 @@ export const HERO_CATALOG: HeroTemplate[] = [
       },
       {
         id: 'a2',
-        name: 'Купол Защиты',
+        name: 'Купол Крепости',
         effectHint: 'Всем • Щит (25% HP)',
         description: 'Накладывает на всю команду Щит прочностью 25% макс. HP на 2 хода.',
         cooldown: 3,
@@ -526,7 +534,7 @@ export const HERO_CATALOG: HeroTemplate[] = [
       },
       {
         id: 'a3',
-        name: 'Стена Гнева',
+        name: 'Стена Боя',
         effectHint: 'Всем • +ATK, Щит (20%)',
         description: 'Даёт всей команде +50% атаки и Щит на 20% HP на 2 хода.',
         cooldown: 4,
@@ -547,7 +555,15 @@ export function generateArtifact(stagePower = 1): Artifact {
 
   return {
     id: `art_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    name: `${GEAR_SLOT_LABELS[slot]} (${set === 'SPEED' ? 'Скорости' : set === 'CRIT_DMG' ? 'Крита' : set === 'LIFESTEAL' ? 'Вампиризма' : 'Меткости'})`,
+    name: `${GEAR_SLOT_LABELS[slot]} (${
+      set === 'SPEED'
+        ? 'Скорости'
+        : set === 'CRIT_DMG'
+        ? 'Крита'
+        : set === 'LIFESTEAL'
+        ? 'Вампиризма'
+        : 'Меткости'
+    })`,
     slot,
     set,
     level: 1,
@@ -638,7 +654,7 @@ export function buildBattleUnitFromOwned(
     lifestealPct: s.lifestealPct,
     team: 'PLAYER',
     affinity: s.tpl.affinity,
-    weapon: s.tpl.weapon,
+    model: s.tpl.model,
     color: s.tpl.color,
     maxHp: s.maxHp,
     currentHp: s.maxHp,
@@ -697,7 +713,7 @@ export function calculateDamage(att: BattleUnit, def: BattleUnit, mult: number) 
     }
   }
 
-  if (att.heroInstanceId?.includes('trunda') && def.effects.some((e) => e.type === 'DEF_DOWN')) {
+  if (att.heroInstanceId?.includes('kelvin') && def.effects.some((e) => e.type === 'DEF_DOWN')) {
     dmg *= 1.2;
   }
 
@@ -717,10 +733,10 @@ export function checkDebuffLanded(
 }
 
 export const createStarterRoster = (): OwnedHero[] => [
-  { instanceId: 'h_arbiter', baseId: 'arbiter', level: 1, rank: 4 },
-  { instanceId: 'h_tayrel', baseId: 'tayrel', level: 1, rank: 4 },
-  { instanceId: 'h_gnishak', baseId: 'gnishak', level: 1, rank: 4 },
-  { instanceId: 'h_trunda', baseId: 'trunda', level: 1, rank: 4 }
+  { instanceId: 'h_valkyr', baseId: 'valkyr', level: 1, rank: 4 },
+  { instanceId: 'h_borg', baseId: 'borg', level: 1, rank: 4 },
+  { instanceId: 'h_vex', baseId: 'vex', level: 1, rank: 4 },
+  { instanceId: 'h_kelvin', baseId: 'kelvin', level: 1, rank: 4 }
 ];
 
 export const createStarterArtifacts = (): Artifact[] => [
@@ -760,11 +776,11 @@ export const createCampaignEnemies = (stage: number): BattleUnit[] => {
   return [
     {
       uid: 'e1',
-      name: 'Страж',
+      name: 'Громила',
       role: 'Боец',
       team: 'ENEMY',
       affinity: 'FORCE',
-      weapon: 'GREATSWORD',
+      model: 'BORG',
       color: '#ef4444',
       maxHp: Math.round(2900 * hpMult),
       currentHp: Math.round(2900 * hpMult),
@@ -786,12 +802,12 @@ export const createCampaignEnemies = (stage: number): BattleUnit[] => {
     },
     {
       uid: 'e2',
-      name: 'Жрец',
+      name: 'Оракул',
       role: 'Лекарь',
       team: 'ENEMY',
       affinity: 'MAGIC',
-      weapon: 'STAFF',
-      color: '#3b82f6',
+      model: 'SERAPH',
+      color: '#38bdf8',
       maxHp: Math.round(2600 * hpMult),
       currentHp: Math.round(2600 * hpMult),
       shieldHp: 0,
@@ -812,11 +828,11 @@ export const createCampaignEnemies = (stage: number): BattleUnit[] => {
     },
     {
       uid: 'e3',
-      name: 'Тень',
+      name: 'Клинок',
       role: 'Ассасин',
       team: 'ENEMY',
       affinity: 'SPIRIT',
-      weapon: 'DAGGERS',
+      model: 'VEX',
       color: '#22c55e',
       maxHp: Math.round(2300 * hpMult),
       currentHp: Math.round(2300 * hpMult),
@@ -838,11 +854,11 @@ export const createCampaignEnemies = (stage: number): BattleUnit[] => {
     },
     {
       uid: 'e4',
-      name: 'Колосс',
+      name: 'Исполин',
       role: 'Танк',
       team: 'ENEMY',
       affinity: 'VOID',
-      weapon: 'SHIELD_MACE',
+      model: 'BASTION',
       color: '#a855f7',
       maxHp: Math.round(3500 * hpMult),
       currentHp: Math.round(3500 * hpMult),
@@ -874,7 +890,7 @@ export const createDungeonBoss = (floor: number): BattleUnit[] => {
       role: 'Босс Подземелья',
       team: 'ENEMY',
       affinity: 'MAGIC',
-      weapon: 'SHIELD_MACE',
+      model: 'BASTION',
       color: '#38bdf8',
       maxHp: Math.round(18000 * mult),
       currentHp: Math.round(18000 * mult),
@@ -900,11 +916,11 @@ export const createDungeonBoss = (floor: number): BattleUnit[] => {
 export const createClanBossEnemies = (): BattleUnit[] => [
   {
     uid: 'cb1',
-    name: 'Демон КБ',
+    name: 'Повелитель Бездны',
     role: 'Клановый Босс',
     team: 'ENEMY',
     affinity: 'VOID',
-    weapon: 'GREATSWORD',
+    model: 'KELVIN',
     color: '#f43f5e',
     maxHp: 350000,
     currentHp: 350000,
@@ -920,7 +936,7 @@ export const createClanBossEnemies = (): BattleUnit[] => [
     effects: [],
     isDead: false,
     skills: [
-      { id: 'cba1', name: 'Демон. Удар', effectHint: '1 цель x2', description: '', cooldown: 0, currentCooldown: 0, targetType: 'SINGLE_ENEMY', multiplier: 1.6, hits: 2 },
+      { id: 'cba1', name: 'Удар Бездны', effectHint: '1 цель x2', description: '', cooldown: 0, currentCooldown: 0, targetType: 'SINGLE_ENEMY', multiplier: 1.6, hits: 2 },
       { id: 'cba2', name: 'Дыхание Тьмы', effectHint: 'AOE • -DEF', description: '', cooldown: 3, currentCooldown: 0, targetType: 'ALL_ENEMIES', multiplier: 1.85, applyEffect: { type: 'DEF_DOWN', turns: 2, chance: 80, isDebuff: true } },
       { id: 'cba3', name: 'Катаклизм', effectHint: 'AOE • Стан', description: '', cooldown: 4, currentCooldown: 0, targetType: 'ALL_ENEMIES', multiplier: 2.15, applyEffect: { type: 'STUN', turns: 1, chance: 65, isDebuff: true } }
     ]
