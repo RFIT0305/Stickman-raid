@@ -30,7 +30,7 @@ export const ITEM_RARITY_INFO: Record<
   { label: string; color: string; stars: number; dropWeight: number; statMult: number; subCount: number }
 > = {
   RARE: { label: 'РЕДКОЕ', color: '#38bdf8', stars: 3, dropWeight: 62, statMult: 1.0, subCount: 2 },
-  EPIC: { label: 'ЭПИЧЕСКОЕ', color: '#c084fc', stars: 4, dropWeight: 25, dropWeightNote: 25, statMult: 1.32, subCount: 3 },
+  EPIC: { label: 'ЭПИЧЕСКОЕ', color: '#c084fc', stars: 4, dropWeight: 25, statMult: 1.32, subCount: 3 },
   LEGENDARY: { label: 'ЛЕГЕНДАРНОЕ', color: '#fbbf24', stars: 5, dropWeight: 10, statMult: 1.72, subCount: 4 },
   MYTHIC: { label: 'МИФИЧЕСКОЕ', color: '#f43f5e', stars: 6, dropWeight: 3, statMult: 2.25, subCount: 4 }
 };
@@ -131,9 +131,9 @@ export const GEAR_SLOT_LABELS: Record<GearSlot, string> = {
   ARMOR: 'Броня',
   BOOTS: 'Сапоги',
   GLOVES: 'Перчатки',
-  RING: 'Кольцо',
-  AMULET: 'Амулет',
-  BANNER: 'Знамя'
+  RING: 'Кольцо (HP/Щиты)',
+  AMULET: 'Амулет (Крит/Боссы)',
+  BANNER: 'Знамя (Метк/Сопр)'
 };
 
 export const ALL_GEAR_SLOTS: GearSlot[] = [
@@ -189,6 +189,7 @@ export interface Skill extends SkillTemplate {
 
 export interface HeroTemplate {
   baseId: string;
+  visualSeed: number;
   name: string;
   role: string;
   passiveName: string;
@@ -265,6 +266,8 @@ export interface CombatStatEntry {
 
 export interface BattleUnit {
   uid: string;
+  visualSeed?: number;
+  isMythic?: boolean;
   heroInstanceId?: string;
   autoPriority?: AutoPriority;
   name: string;
@@ -747,6 +750,8 @@ const TITLES = [
   'Жнец', 'Повелитель', 'Охотник', 'Странник', 'Воитель', 'Мастер', 'Владыка'
 ];
 
+const AFFINITIES: Affinity[] = ['FORCE', 'MAGIC', 'SPIRIT', 'VOID'];
+
 function buildThreeHundredCatalog(): HeroTemplate[] {
   const list: HeroTemplate[] = [];
   const plan: { rarity: Rarity; count: number; baseScale: number }[] = [
@@ -761,15 +766,18 @@ function buildThreeHundredCatalog(): HeroTemplate[] {
   for (const block of plan) {
     const rInfo = RARITY_LABELS[block.rarity];
     for (let i = 0; i < block.count; i++) {
-      const arch = ARCHETYPES[(globalIdx + i) % ARCHETYPES.length];
-      const fName = FIRST_NAMES[(globalIdx * 7 + i * 3) % FIRST_NAMES.length];
-      const title = TITLES[(globalIdx * 5 + i) % TITLES.length];
-      const name = `${fName} ${title} ${i + 1}`;
+      const uniqueSeed = globalIdx;
+      const arch = ARCHETYPES[(uniqueSeed + i) % ARCHETYPES.length];
+      const fName = FIRST_NAMES[(uniqueSeed * 7 + i * 3) % FIRST_NAMES.length];
+      const title = TITLES[(uniqueSeed * 5 + i) % TITLES.length];
+      const name = `${fName} ${title} ${uniqueSeed + 1}`;
       const baseId = `${block.rarity.toLowerCase()}_${i + 1}`;
       const scale = block.baseScale * (1 + (i % 7) * 0.025);
+      const uniqueAffinity = AFFINITIES[uniqueSeed % AFFINITIES.length];
 
       list.push({
         baseId,
+        visualSeed: uniqueSeed,
         name,
         role: arch.role,
         passiveName: arch.pName,
@@ -779,7 +787,7 @@ function buildThreeHundredCatalog(): HeroTemplate[] {
         auraType: arch.auraType,
         auraValue: arch.auraValue,
         rarity: block.rarity,
-        affinity: arch.aff,
+        affinity: uniqueAffinity,
         model: arch.model,
         color: rInfo.color,
         baseHp: Math.round(arch.hp * scale),
@@ -828,8 +836,8 @@ function buildThreeHundredCatalog(): HeroTemplate[] {
           arch.ex
         )
       });
+      globalIdx += 1;
     }
-    globalIdx += block.count;
   }
 
   return list;
@@ -939,21 +947,42 @@ export function generateArtifact(
   const rInfo = ITEM_RARITY_INFO[rarity];
   const mult = (1 + (stagePower - 1) * 0.22) * rInfo.statMult;
 
-  const isJewelry = slot === 'RING' || slot === 'AMULET' || slot === 'BANNER';
+  const isRing = slot === 'RING';
+  const isAmulet = slot === 'AMULET';
+  const isBanner = slot === 'BANNER';
 
   return {
     id: `art_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    name: `${GEAR_SLOT_LABELS[slot]} • ${setObj.name}`,
+    name: `${GEAR_SLOT_LABELS[slot].split(' ')[0]} • ${setObj.name}`,
     slot,
     set: setObj.id,
     rarity,
     level: 1,
-    flatAtk: slot === 'WEAPON' || slot === 'RING' ? Math.round((28 + Math.random() * 14) * mult) : Math.round(6 * mult),
-    flatHp: slot === 'ARMOR' || slot === 'RING' ? Math.round((240 + Math.random() * 110) * mult) : Math.round(65 * mult),
-    flatDef: slot === 'ARMOR' || slot === 'RING' || slot === 'BANNER' ? Math.round((20 + Math.random() * 10) * mult) : Math.round(7 * mult),
-    bonusSpd: slot === 'BOOTS' ? Math.round((6 + Math.random() * 4) * mult) : Math.round((1 + Math.random() * 2) * mult),
-    bonusCritDmg: slot === 'GLOVES' || slot === 'AMULET' ? Math.round((12 + Math.random() * 8) * mult) : Math.round(4 * mult),
-    bonusAcc: slot === 'BANNER' ? Math.round((14 + Math.random() * 8) * mult) : isJewelry ? Math.round(6 * mult) : Math.round(4 * mult),
+    flatAtk:
+      slot === 'WEAPON' || isRing
+        ? Math.round((28 + Math.random() * 14) * mult)
+        : Math.round(6 * mult),
+    flatHp:
+      slot === 'ARMOR' || isRing
+        ? Math.round((260 + Math.random() * 120) * mult)
+        : Math.round(65 * mult),
+    flatDef:
+      slot === 'ARMOR' || isRing || isBanner
+        ? Math.round((20 + Math.random() * 10) * mult)
+        : Math.round(7 * mult),
+    bonusSpd:
+      slot === 'BOOTS'
+        ? Math.round((6 + Math.random() * 4) * mult)
+        : Math.round((1 + Math.random() * 2) * mult),
+    bonusCritDmg:
+      slot === 'GLOVES' || isAmulet
+        ? Math.round((14 + Math.random() * 9) * mult)
+        : Math.round(4 * mult),
+    bonusAcc: isBanner
+      ? Math.round((16 + Math.random() * 9) * mult)
+      : isRing || isAmulet
+      ? Math.round(6 * mult)
+      : Math.round(4 * mult),
     subStats: rollRandomSubStats(rInfo.subCount, mult)
   };
 }
@@ -1012,6 +1041,9 @@ export function getHeroFullStats(hero: OwnedHero, artifacts: Artifact[]) {
   let artAcc = 0;
   let artRes = 0;
   let artPen = 0;
+  let jewelryRingBonus = 0;
+  let jewelryAmuletBonus = 0;
+  let jewelryBannerBonus = 0;
 
   const setCounts: Record<string, number> = {};
 
@@ -1027,6 +1059,10 @@ export function getHeroFullStats(hero: OwnedHero, artifacts: Artifact[]) {
     artRes += b.res;
     artPen += b.armorPen;
     setCounts[art.set] = (setCounts[art.set] || 0) + 1;
+
+    if (art.slot === 'RING') jewelryRingBonus += 12 + art.level * 2;
+    if (art.slot === 'AMULET') jewelryAmuletBonus += 10 + art.level * 2;
+    if (art.slot === 'BANNER') jewelryBannerBonus += 12 + art.level * 2;
   }
 
   let setSpd = 0;
@@ -1063,24 +1099,32 @@ export function getHeroFullStats(hero: OwnedHero, artifacts: Artifact[]) {
     setCounterBonus += (defObj.counterBonus || 0) * procs;
   }
 
+  const missingSlotsCount = Math.max(0, 7 - equipped.length);
+  const incompleteSetsCount = Object.entries(setCounts).filter(([setId, cnt]) => {
+    const defObj = GEAR_SET_MAP[setId];
+    return defObj && cnt % defObj.piecesNeeded !== 0;
+  }).length;
+
   return {
     tpl,
     equipped,
+    missingSlotsCount,
+    incompleteSetsCount,
     lifestealPct: setLifesteal,
     dmgReduction: Math.min(60, setDmgRed),
-    healBonus: setHealBonus,
+    healBonus: setHealBonus + jewelryRingBonus,
     counterBonus: setCounterBonus,
-    maxHp: Math.round(tpl.baseHp * lvlMult) + artHp,
+    maxHp: Math.round((tpl.baseHp * lvlMult + artHp) * (1 + jewelryRingBonus * 0.005)),
     atk: Math.round(tpl.baseAtk * lvlMult) + artAtk,
     def: Math.round(tpl.baseDef * lvlMult) + artDef,
     spd: tpl.baseSpd + Math.floor((clampedLvl - 1) * 0.6) + artSpd + setSpd,
     critRate: Math.min(100, tpl.critRate + Math.floor((clampedLvl - 1) / 4) * 2 + artCritRate + setCritRate),
-    critDmg: tpl.critDmg + artCritDmg + setCritDmg,
-    acc: tpl.acc + Math.round((clampedLvl - 1) * 1.4) + artAcc + setAcc,
-    res: tpl.res + Math.round((clampedLvl - 1) * 1.2) + artRes + setRes,
+    critDmg: tpl.critDmg + artCritDmg + setCritDmg + jewelryAmuletBonus,
+    acc: tpl.acc + Math.round((clampedLvl - 1) * 1.4) + artAcc + setAcc + jewelryBannerBonus,
+    res: tpl.res + Math.round((clampedLvl - 1) * 1.2) + artRes + setRes + jewelryBannerBonus,
     armorPen: tpl.armorPen + (hero.rank - 3) * 2 + Math.floor((clampedLvl - 1) / 10) + artPen + setPen,
     poisonPower: tpl.poisonPower + Math.floor((clampedLvl - 1) * 0.6) + setPoison,
-    bossBonus: tpl.bossBonus + (hero.rank - 3) * 3 + Math.floor((clampedLvl - 1) / 5) + setBoss,
+    bossBonus: tpl.bossBonus + (hero.rank - 3) * 3 + Math.floor((clampedLvl - 1) / 5) + setBoss + jewelryAmuletBonus,
     controlAcc: tpl.controlAcc + Math.floor((clampedLvl - 1) * 0.9) + setCtrl
   };
 }
@@ -1104,16 +1148,19 @@ export function buildBattleUnitFromOwned(
     if (leaderAura.auraType === 'ACC_FLAT') acc += leaderAura.auraValue;
   }
 
+  const isMythic = s.tpl.rarity === 'MYTHIC';
   const bookMult = 1 + (hero.skillBooks || 0) * 0.04;
 
   return {
     uid: `p_${hero.instanceId}_${slotIndex}`,
+    visualSeed: s.tpl.visualSeed,
+    isMythic,
     heroInstanceId: hero.instanceId,
     autoPriority: hero.autoPriority || 'SMART',
     name: s.tpl.name,
     role: `${s.tpl.role} • Ур.${hero.level}`,
     passiveName: s.tpl.passiveName,
-    passiveHint: s.tpl.passiveHint,
+    passiveHint: isMythic ? `${s.tpl.passiveHint} • +25% по <40% HP` : s.tpl.passiveHint,
     counterChance: Math.min(85, s.tpl.counterChance + s.counterBonus),
     lifestealPct: s.lifestealPct,
     dmgReduction: s.dmgReduction,
@@ -1128,7 +1175,7 @@ export function buildBattleUnitFromOwned(
     color: s.tpl.color,
     maxHp: hp,
     currentHp: hp,
-    shieldHp: 0,
+    shieldHp: isMythic ? Math.round(hp * 0.15) : 0,
     atk,
     def: s.def,
     spd,
@@ -1136,7 +1183,7 @@ export function buildBattleUnitFromOwned(
     critDmg: s.critDmg,
     acc,
     res: s.res,
-    turnMeter: 0,
+    turnMeter: isMythic ? 15 : 0,
     effects: [],
     isDead: false,
     skills: s.tpl.skills.map((sk) => ({
@@ -1191,6 +1238,10 @@ export function calculateDamage(
       isCrit = true;
       dmg *= 1 + att.critDmg / 100;
     }
+  }
+
+  if (att.isMythic && def.currentHp / def.maxHp < 0.4) {
+    dmg *= 1.25;
   }
 
   if (def.isBoss && att.bossBonus > 0) {
@@ -1259,6 +1310,7 @@ export const createCampaignWave = (
   return [
     {
       uid: `w${wave}_e1`,
+      visualSeed: 401 + stage,
       name: wave === 1 ? 'Страж Пути' : 'Громила',
       role: 'Боец',
       team: 'ENEMY',
@@ -1289,6 +1341,7 @@ export const createCampaignWave = (
     },
     {
       uid: `w${wave}_e2`,
+      visualSeed: 411 + stage,
       name: wave === 1 ? 'Послушник' : 'Оракул',
       role: 'Лекарь',
       team: 'ENEMY',
@@ -1319,6 +1372,7 @@ export const createCampaignWave = (
     },
     {
       uid: `w${wave}_e3`,
+      visualSeed: 421 + stage,
       name: wave === 1 ? 'Лазутчик' : 'Клинок',
       role: 'Ассасин',
       team: 'ENEMY',
@@ -1349,6 +1403,7 @@ export const createCampaignWave = (
     },
     {
       uid: `w${wave}_e4`,
+      visualSeed: 431 + stage,
       name: wave === 1 ? 'Страж' : 'Исполин',
       role: 'Танк',
       team: 'ENEMY',
@@ -1386,6 +1441,7 @@ export const createSelectedBossEnemies = (bossId: BossId, tier = 1): BattleUnit[
   return [
     {
       uid: 'boss_main',
+      visualSeed: 500 + tier,
       name: `${prof.name} (Ур.${tier})`,
       role: prof.title,
       isBoss: true,
@@ -1427,6 +1483,7 @@ export const createTowerEnemies = (floor: number): BattleUnit[] => {
   return [
     {
       uid: 'tw1',
+      visualSeed: 600 + floor,
       name: `Страж Башни ${floor}`,
       role: 'Этаж Башни',
       isBoss: floor % 3 === 0,
@@ -1462,6 +1519,7 @@ export const createTowerEnemies = (floor: number): BattleUnit[] => {
 export const createClanBossEnemies = (): BattleUnit[] => [
   {
     uid: 'cb1',
+    visualSeed: 777,
     name: 'Повелитель Бездны',
     role: 'Клановый Босс',
     isBoss: true,
