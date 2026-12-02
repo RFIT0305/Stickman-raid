@@ -75,8 +75,8 @@ interface AccountSaveData {
   autoSellRare: boolean;
 }
 
-const ACCOUNTS_KEY = 'stickman_raid_accounts_v9';
-const ACTIVE_ACC_KEY = 'stickman_raid_active_acc_v9';
+const ACCOUNTS_KEY = 'stickman_raid_accounts_v10';
+const ACTIVE_ACC_KEY = 'stickman_raid_active_acc_v10';
 const ACCOUNT_NAMES = ['Аккаунт 1', 'Аккаунт 2', 'Аккаунт 3'];
 
 const createDefaultAccountData = (): AccountSaveData => {
@@ -546,7 +546,6 @@ export default function App() {
   const autoEquipBestForHero = (heroInstanceId: string) => {
     const hero = roster.find((h) => h.instanceId === heroInstanceId);
     if (!hero) return;
-    const s = getHeroFullStats(hero, artifacts);
     const scoreArt = (a: Artifact) => {
       const b = getArtifactScaledBonus(a);
       const rBonus = ITEM_RARITY_INFO[a.rarity].statMult * 40;
@@ -858,14 +857,14 @@ export default function App() {
             }
             return nextCount;
           });
-          nextAtk = Math.round(245 * (1 + Math.floor(bossTurnsCount / 3) * 0.14));
+          nextAtk = Math.round(230 * (1 + Math.floor(bossTurnsCount / 3) * 0.12));
         }
 
         const poisons = u.effects.filter((e) => e.type === 'POISON').length;
         if (poisons > 0) {
           const hasDefDown = u.effects.some((e) => e.type === 'DEF_DOWN');
-          const vexBonus = hasDefDown ? 1.25 : 1;
-          const poisBonus = 1 + (u.poisonPower || 0) / 100 + (twMod === 'POISON_BOOST' ? 0.4 : 0);
+          const vexBonus = hasDefDown ? 1.2 : 1;
+          const poisBonus = 1 + (u.poisonPower || 0) / 100 + (twMod === 'POISON_BOOST' ? 0.35 : 0);
           const dmg = Math.round(u.maxHp * 0.05 * poisons * vexBonus * poisBonus);
           hp = Math.max(0, hp - dmg);
           if (u.team === 'ENEMY') {
@@ -887,7 +886,7 @@ export default function App() {
         }
 
         if (u.heroInstanceId?.includes('bastion') || u.heroInstanceId?.includes('aegis')) {
-          const shieldAmt = Math.round(u.maxHp * 0.14);
+          const shieldAmt = Math.round(u.maxHp * 0.12);
           shield += shieldAmt;
           addPop(u.uid, `+${shieldAmt} ЩИТ`, '#fb923c');
           recordStat(u.uid, u.name, 0, shieldAmt);
@@ -1015,7 +1014,7 @@ export default function App() {
               addPop(next.uid, `+${skill.tmChange}% ХОД`, '#38bdf8');
             }
             if (skill.healPercent) {
-              const seraphBonus = caster.heroInstanceId?.includes('seraph') ? 1.15 : 1;
+              const seraphBonus = caster.heroInstanceId?.includes('seraph') ? 1.14 : 1;
               const gearHealBonus = 1 + (caster.healBonus || 0) / 100;
               const heal = Math.round(
                 next.maxHp * (skill.healPercent / 100) * seraphBonus * gearHealBonus
@@ -1048,7 +1047,7 @@ export default function App() {
           let totalDmg = 0;
           let crit = false;
           let weak = false;
-          const bonusDebuffChance = caster.heroInstanceId?.includes('borg') ? 15 : 0;
+          const bonusDebuffChance = caster.heroInstanceId?.includes('borg') ? 12 : 0;
 
           for (let i = 0; i < hits; i++) {
             const res = calculateDamage(caster, next, skill.multiplier, twMod);
@@ -1153,7 +1152,7 @@ export default function App() {
         const withCounters = nextUnits.map((u) => {
           const cItem = counterQueue.find((cq) => cq.attacker.uid === u.uid);
           if (!cItem || u.isDead) return u;
-          const cDmg = Math.max(1, Math.round(cItem.defender.atk * 1.15));
+          const cDmg = Math.max(1, Math.round(cItem.defender.atk * 1.1));
           const res = applyDamageWithShield(u, cDmg);
           addPop(cItem.defender.uid, 'КОНТРА!', '#38bdf8');
           addPop(u.uid, `-${cDmg}`, '#fb923c');
@@ -2228,7 +2227,7 @@ export default function App() {
         </div>
 
         <div style={{ fontSize: 9, color: '#64748b', textAlign: 'center' }}>
-          300 уникальных моделей • 50 сетов • 7 слотов • Мифики (+25% по &lt;40% HP) • Быстрый фарм
+          300 уникальных моделей • 50 сетов • 7 слотов • Мифики (+20% по &lt;40% HP) • Быстрый фарм
         </div>
       </div>
     );
