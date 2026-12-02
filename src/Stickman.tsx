@@ -1,13 +1,15 @@
 import React from 'react';
-import { BattleUnit, EffectType } from './battleData';
+import { BattleUnit, CharacterModel, EffectType } from './battleData';
 
 interface Props {
-  unit: BattleUnit;
-  isActive: boolean;
-  isTargeted: boolean;
-  isAttacking: boolean;
+  unit?: BattleUnit;
+  miniModel?: CharacterModel;
+  miniColor?: string;
+  isActive?: boolean;
+  isTargeted?: boolean;
+  isAttacking?: boolean;
   isHit?: boolean;
-  onSelect: (uid: string) => void;
+  onSelect?: (uid: string) => void;
 }
 
 const BADGE_INFO: Record<EffectType, { label: string; color: string }> = {
@@ -21,12 +23,145 @@ const BADGE_INFO: Record<EffectType, { label: string; color: string }> = {
 
 export const Stickman: React.FC<Props> = ({
   unit,
-  isActive,
-  isTargeted,
-  isAttacking,
-  isHit,
+  miniModel,
+  miniColor,
+  isActive = false,
+  isTargeted = false,
+  isAttacking = false,
+  isHit = false,
   onSelect
 }) => {
+  if (miniModel) {
+    const color = miniColor || '#fbbf24';
+    return (
+      <div
+        style={{
+          width: 44,
+          height: 44,
+          borderRadius: 10,
+          background: 'radial-gradient(circle at 50% 35%, rgba(30,41,59,0.92), #090d16)',
+          border: `1.5px solid ${color}`,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexShrink: 0,
+          boxShadow: `0 0 10px ${color}33`
+        }}
+      >
+        <svg viewBox="0 0 110 120" style={{ width: 35, height: 37, overflow: 'visible' }}>
+          {miniModel === 'VALKYR' && (
+            <polygon points="48,42 20,54 32,78 50,66" fill={color} opacity="0.28" />
+          )}
+          {miniModel === 'KELVIN' && (
+            <polygon points="48,40 24,52 28,84 50,70" fill={color} opacity="0.24" />
+          )}
+          <circle cx="52" cy="27" r="10.5" fill="#090d16" stroke={color} strokeWidth="3.5" />
+          {miniModel === 'BORG' && (
+            <path
+              d="M41 23 L33 11 L46 18 M63 23 L71 11 L58 18"
+              fill="none"
+              stroke="#e2e8f0"
+              strokeWidth="3"
+              strokeLinecap="round"
+            />
+          )}
+          {miniModel === 'VALKYR' && (
+            <path
+              d="M42 20 L52 9 L62 20"
+              fill="none"
+              stroke="#fde047"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            />
+          )}
+          {miniModel === 'VEX' && (
+            <path d="M40 28 Q52 10 64 28" fill="none" stroke={color} strokeWidth="3" />
+          )}
+          {miniModel === 'SERAPH' && (
+            <ellipse cx="52" cy="11" rx="11" ry="3" fill="none" stroke="#fde047" strokeWidth="2" />
+          )}
+          {miniModel === 'MORT' && (
+            <path d="M41 24 L52 13 L63 24" fill="none" stroke="#cbd5e1" strokeWidth="2.5" />
+          )}
+          <circle cx="56" cy="26" r="2.2" fill="#fff" />
+          <line x1="52" y1="37.5" x2="52" y2="74" stroke={color} strokeWidth="4" strokeLinecap="round" />
+          <line x1="52" y1="74" x2="36" y2="108" stroke={color} strokeWidth="4" strokeLinecap="round" />
+          <line x1="52" y1="74" x2="66" y2="108" stroke={color} strokeWidth="4" strokeLinecap="round" />
+
+          {miniModel === 'VALKYR' && (
+            <g>
+              <line x1="52" y1="48" x2="74" y2="54" stroke={color} strokeWidth="3.2" strokeLinecap="round" />
+              <line x1="28" y1="92" x2="94" y2="24" stroke="#e2e8f0" strokeWidth="3" strokeLinecap="round" />
+              <polygon points="94,24 84,26 92,34" fill="#38bdf8" />
+            </g>
+          )}
+          {miniModel === 'BORG' && (
+            <g>
+              <line x1="52" y1="48" x2="72" y2="54" stroke={color} strokeWidth="3.5" strokeLinecap="round" />
+              <line x1="58" y1="74" x2="82" y2="26" stroke="#cbd5e1" strokeWidth="3.5" strokeLinecap="round" />
+              <rect
+                x="72"
+                y="14"
+                width="22"
+                height="14"
+                rx="3"
+                transform="rotate(-25 83 21)"
+                fill="#94a3b8"
+                stroke="#f8fafc"
+                strokeWidth="2"
+              />
+            </g>
+          )}
+          {miniModel === 'VEX' && (
+            <g>
+              <line x1="52" y1="48" x2="72" y2="44" stroke={color} strokeWidth="3.2" strokeLinecap="round" />
+              <polygon points="72,44 92,36 78,49" fill="#a3e635" />
+              <line x1="52" y1="55" x2="34" y2="62" stroke={color} strokeWidth="3.2" strokeLinecap="round" />
+              <polygon points="34,62 16,58 28,68" fill="#a3e635" />
+            </g>
+          )}
+          {miniModel === 'KELVIN' && (
+            <g>
+              <line x1="52" y1="48" x2="74" y2="52" stroke={color} strokeWidth="3.5" strokeLinecap="round" />
+              <line x1="68" y1="64" x2="96" y2="14" stroke="#f8fafc" strokeWidth="5.5" strokeLinecap="round" />
+              <line x1="62" y1="53" x2="78" y2="61" stroke="#fbbf24" strokeWidth="3.5" strokeLinecap="round" />
+            </g>
+          )}
+          {miniModel === 'SERAPH' && (
+            <g>
+              <line x1="52" y1="48" x2="72" y2="50" stroke={color} strokeWidth="3.2" strokeLinecap="round" />
+              <line x1="74" y1="14" x2="72" y2="108" stroke="#e2e8f0" strokeWidth="3" strokeLinecap="round" />
+              <circle cx="74" cy="14" r="6.5" fill="#38bdf8" stroke="#fff" strokeWidth="1.5" />
+            </g>
+          )}
+          {miniModel === 'MORT' && (
+            <g>
+              <line x1="52" y1="48" x2="72" y2="52" stroke={color} strokeWidth="3.2" strokeLinecap="round" />
+              <line x1="72" y1="16" x2="70" y2="108" stroke="#94a3b8" strokeWidth="3" strokeLinecap="round" />
+              <path d="M72 16 Q95 14 100 34" fill="none" stroke="#f8fafc" strokeWidth="4" strokeLinecap="round" />
+            </g>
+          )}
+          {miniModel === 'NIX' && (
+            <g>
+              <line x1="52" y1="48" x2="70" y2="45" stroke={color} strokeWidth="3.2" strokeLinecap="round" />
+              <line x1="70" y1="45" x2="86" y2="40" stroke="#84cc16" strokeWidth="3.5" strokeLinecap="round" />
+              <circle cx="34" cy="56" r="5" fill="#65a30d" stroke="#d9f99d" strokeWidth="1.5" />
+            </g>
+          )}
+          {miniModel === 'BASTION' && (
+            <g>
+              <rect x="64" y="34" width="14" height="36" rx="4" fill="#1e293b" stroke="#fb923c" strokeWidth="2.5" />
+              <line x1="52" y1="50" x2="34" y2="42" stroke={color} strokeWidth="3.5" strokeLinecap="round" />
+              <circle cx="30" cy="39" r="5.5" fill="#cbd5e1" />
+            </g>
+          )}
+        </svg>
+      </div>
+    );
+  }
+
+  if (!unit) return null;
+
   const isEnemy = unit.team === 'ENEMY';
 
   if (unit.isDead) {
@@ -53,7 +188,7 @@ export const Stickman: React.FC<Props> = ({
 
   return (
     <div
-      onClick={() => isEnemy && onSelect(unit.uid)}
+      onClick={() => isEnemy && onSelect && onSelect(unit.uid)}
       style={{
         position: 'relative',
         width: 92,
@@ -72,7 +207,6 @@ export const Stickman: React.FC<Props> = ({
         zIndex: isAttacking ? 25 : isActive ? 15 : 5
       }}
     >
-      {/* Индикатор хода или цели */}
       {isActive && (
         <div
           style={{
@@ -105,7 +239,6 @@ export const Stickman: React.FC<Props> = ({
         />
       )}
 
-      {/* Полоска HP, щита и шкалы хода */}
       <div
         style={{
           width: 78,
@@ -191,7 +324,6 @@ export const Stickman: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Эффекты */}
       <div
         style={{
           display: 'flex',
@@ -219,7 +351,6 @@ export const Stickman: React.FC<Props> = ({
         ))}
       </div>
 
-      {/* Уникальный SVG-силуэт стикмена */}
       <svg
         viewBox="0 0 110 120"
         style={{
@@ -230,7 +361,6 @@ export const Stickman: React.FC<Props> = ({
           filter: isHit ? 'brightness(1.8)' : 'none'
         }}
       >
-        {/* Энергетическое кольцо */}
         <ellipse
           cx="52"
           cy="68"
@@ -243,7 +373,6 @@ export const Stickman: React.FC<Props> = ({
           opacity="0.3"
         />
 
-        {/* Плащ / крылья у отдельных архетипов */}
         {unit.model === 'VALKYR' && (
           <polygon points="48,42 20,54 32,78 50,66" fill={unit.color} opacity="0.28" />
         )}
@@ -251,7 +380,6 @@ export const Stickman: React.FC<Props> = ({
           <polygon points="48,40 24,52 28,84 50,70" fill={unit.color} opacity="0.24" />
         )}
 
-        {/* Голова */}
         <circle
           cx="52"
           cy="27"
@@ -261,7 +389,6 @@ export const Stickman: React.FC<Props> = ({
           strokeWidth="3.5"
         />
 
-        {/* Уникальные головные уборы */}
         {unit.model === 'BORG' && (
           <path
             d="M41 23 L33 11 L46 18 M63 23 L71 11 L58 18"
@@ -281,37 +408,17 @@ export const Stickman: React.FC<Props> = ({
           />
         )}
         {unit.model === 'VEX' && (
-          <path
-            d="M40 28 Q52 10 64 28"
-            fill="none"
-            stroke={unit.color}
-            strokeWidth="3"
-          />
+          <path d="M40 28 Q52 10 64 28" fill="none" stroke={unit.color} strokeWidth="3" />
         )}
         {unit.model === 'SERAPH' && (
-          <ellipse
-            cx="52"
-            cy="11"
-            rx="11"
-            ry="3"
-            fill="none"
-            stroke="#fde047"
-            strokeWidth="2"
-          />
+          <ellipse cx="52" cy="11" rx="11" ry="3" fill="none" stroke="#fde047" strokeWidth="2" />
         )}
         {unit.model === 'MORT' && (
-          <path
-            d="M41 24 L52 13 L63 24"
-            fill="none"
-            stroke="#cbd5e1"
-            strokeWidth="2.5"
-          />
+          <path d="M41 24 L52 13 L63 24" fill="none" stroke="#cbd5e1" strokeWidth="2.5" />
         )}
 
-        {/* Глаз */}
         <circle cx="56" cy="26" r="2.2" fill="#fff" />
 
-        {/* Тело */}
         <line
           x1="52"
           y1="37.5"
@@ -322,7 +429,6 @@ export const Stickman: React.FC<Props> = ({
           strokeLinecap="round"
         />
 
-        {/* Ноги (чуть шире стойка у танков/бойцов) */}
         <line
           x1="52"
           y1="74"
@@ -342,7 +448,6 @@ export const Stickman: React.FC<Props> = ({
           strokeLinecap="round"
         />
 
-        {/* Уникальное оружие и обвес */}
         {unit.model === 'VALKYR' && (
           <g>
             <line x1="52" y1="48" x2="74" y2="54" stroke={unit.color} strokeWidth="3.2" strokeLinecap="round" />
@@ -355,7 +460,17 @@ export const Stickman: React.FC<Props> = ({
           <g>
             <line x1="52" y1="48" x2="72" y2="54" stroke={unit.color} strokeWidth="3.5" strokeLinecap="round" />
             <line x1="58" y1="74" x2="82" y2="26" stroke="#cbd5e1" strokeWidth="3.5" strokeLinecap="round" />
-            <rect x="72" y="14" width="22" height="14" rx="3" transform="rotate(-25 83 21)" fill="#94a3b8" stroke="#f8fafc" strokeWidth="2" />
+            <rect
+              x="72"
+              y="14"
+              width="22"
+              height="14"
+              rx="3"
+              transform="rotate(-25 83 21)"
+              fill="#94a3b8"
+              stroke="#f8fafc"
+              strokeWidth="2"
+            />
           </g>
         )}
 
@@ -409,7 +524,6 @@ export const Stickman: React.FC<Props> = ({
         )}
       </svg>
 
-      {/* Тень на земле */}
       <div
         style={{
           width: 46,
