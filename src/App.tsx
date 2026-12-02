@@ -10,6 +10,7 @@ import {
   buildBattleUnitFromOwned,
   calculateDamage,
   checkDebuffLanded,
+  CombatStatEntry,
   createCampaignWave,
   createClanBossEnemies,
   createSelectedBossEnemies,
@@ -22,6 +23,7 @@ import {
   getArtifactScaledBonus,
   getEffectiveSpeed,
   getHeroFullStats,
+  getTowerModifier,
   MAX_HERO_LEVEL,
   OwnedHero,
   pickAutoSkill,
@@ -55,32 +57,37 @@ interface AccountSaveData {
   pityByShard: Record<ShardType, number>;
   bestBossDamage: number;
   roster: OwnedHero[];
-  teamIds: string[];
+  teamPresets: [string[], string[], string[]];
+  activePresetIdx: 0 | 1 | 2;
   artifacts: Artifact[];
   summonHistory: SummonLogEntry[];
+  contractsDone: number;
 }
 
-const ACCOUNTS_KEY = 'stickman_raid_accounts_v6';
-const ACTIVE_ACC_KEY = 'stickman_raid_active_acc_v6';
+const ACCOUNTS_KEY = 'stickman_raid_accounts_v7';
+const ACTIVE_ACC_KEY = 'stickman_raid_active_acc_v7';
 const ACCOUNT_NAMES = ['Аккаунт 1', 'Аккаунт 2', 'Аккаунт 3'];
 
 const createDefaultAccountData = (): AccountSaveData => {
   const starterRoster = createStarterRoster();
+  const starterIds = starterRoster.map((h) => h.instanceId);
   return {
     stage: 1,
     selectedBoss: 'GOLEM_SPD',
     bossTier: 1,
     towerFloor: 1,
-    silver: 2500,
-    ancientShards: 10,
-    voidShards: 5,
-    mythicShards: 2,
+    silver: 3000,
+    ancientShards: 12,
+    voidShards: 6,
+    mythicShards: 3,
     pityByShard: { ANCIENT: 0, VOID: 0, MYTHIC: 0 },
     bestBossDamage: 0,
     roster: starterRoster,
-    teamIds: starterRoster.map((h) => h.instanceId),
+    teamPresets: [starterIds, starterIds, starterIds],
+    activePresetIdx: 0,
     artifacts: createStarterArtifacts(),
-    summonHistory: []
+    summonHistory: [],
+    contractsDone: 0
   };
 };
 
@@ -94,19 +101,30 @@ export default function App() {
       if (!parsedMap.acc_2) parsedMap.acc_2 = createDefaultAccountData();
       if (!parsedMap.acc_3) parsedMap.acc_3 = createDefaultAccountData();
       const cur = parsedMap[activeId] || parsedMap.acc_1;
-      return { activeId, accountsMap: parsedMap, cur };
+      const presets: [string[], string[], string[]] =
+        Array.isArray(cur.teamPresets) && cur.teamPresets.length === 3
+          ? cur.teamPresets
+          : [cur.teamIds || [], cur.teamIds || [], cur.teamIds || []];
+      return { activeId, accountsMap: parsedMap, cur, presets };
     } catch {
       const fallback = createDefaultAccountData();
       return {
         activeId: 'acc_1',
-        accountsMap: { acc_1: fallback, acc_2: createDefaultAccountData(), acc_3: createDefaultAccountData() },
-        cur: fallback
+        accountsMap: {
+          acc_1: fallback,
+          acc_2: createDefaultAccountData(),
+          acc_3: createDefaultAccountData()
+        },
+        cur: fallback,
+        presets: fallback.teamPresets
       };
     }
   }).current();
 
   const [activeAccountId, setActiveAccountId] = useState<string>(initialLoad.activeId);
-  const [accountsMap, setAccountsMap] = useState<Record<string, AccountSaveData>>(initialLoad.accountsMap);
+  const [accountsMap, setAccountsMap] = useState<Record<string, AccountSaveData>>(
+    initialLoad.accountsMap
+  );
 
   const [screen, setScreen] = useState<'MENU' | 'ROSTER' | 'GEAR' | 'BACKUP' | 'BATTLE'>('MENU');
   const [mode, setMode] = useState<BattleMode>('CAMPAIGN');
@@ -116,6 +134,7 @@ export default function App() {
   const [bossTier, setBossTier] = useState<number>(initialLoad.cur.bossTier);
   const [towerFloor, setTowerFloor] = useState<number>(initialLoad.cur.towerFloor);
   const [silver, setSilver] = useState<number>(initialLoad.cur.silver);
+  const [contractsDone, setContractsDone] = useState<number>(initialLoad.cur.contractsDone || 0);
 
   const [ancientShards, setAncientShards] = useState<number>(initialLoad.cur.ancientShards);
   const [voidShards, setVoidShards] = useState<number>(initialLoad.cur.voidShards);
@@ -132,9 +151,17 @@ export default function App() {
   const [bestBossDamage, setBestBossDamage] = useState<number>(initialLoad.cur.bestBossDamage);
   const [totalBossDamage, setTotalBossDamage] = useState<number>(0);
   const [bossTurnsCount, setBossTurnsCount] = useState<number>(0);
+  const [combatStats, setCombatStats] = useState<Record<string, CombatStatEntry>>({});
 
   const [roster, setRoster] = useState<OwnedHero[]>(() => initialLoad.cur.roster);
-  const [teamIds, setTeamIds] = useState<string[]>(() => initialLoad.cur.teamIds);
+  const [activePresetIdx, setActivePresetIdx] = useState<0 | 1 | 2>(
+    initialLoad.cur.activePresetIdx || 0
+  );
+  const [teamPresets, setTeamPresets] = useState<[string[], string[], string[]]>(
+    initialLoad.presets
+  );
+  const teamIds = teamPresets[activePresetIdx] || [];
+
   const [artifacts, setArtifacts] = useState<Artifact[]>(() => initialLoad.cur.artifacts);
   const [selectedHeroForGear, setSelectedHeroForGear] = useState<string>(
     () => initialLoad.cur.roster[0]?.instanceId ?? ''
@@ -163,6 +190,8 @@ export default function App() {
   const busyRef = useRef(false);
   const totalBossDamageRef = useRef(0);
   totalBossDamageRef.current = totalBossDamage;
+  const combatStatsRef = useRef(combatStats);
+  combatStatsRef.current = combatStats;
 
   const getCurrentSnapshot = (): AccountSaveData => ({
     stage,
@@ -176,9 +205,11 @@ export default function App() {
     pityByShard,
     bestBossDamage,
     roster,
-    teamIds,
+    teamPresets,
+    activePresetIdx,
     artifacts,
-    summonHistory
+    summonHistory,
+    contractsDone
   });
 
   useEffect(() => {
@@ -203,9 +234,11 @@ export default function App() {
     pityByShard,
     bestBossDamage,
     roster,
-    teamIds,
+    teamPresets,
+    activePresetIdx,
     artifacts,
-    summonHistory
+    summonHistory,
+    contractsDone
   ]);
 
   const switchAccount = (targetId: string) => {
@@ -226,13 +259,19 @@ export default function App() {
     setBossTier(nextData.bossTier);
     setTowerFloor(nextData.towerFloor);
     setSilver(nextData.silver);
+    setContractsDone(nextData.contractsDone || 0);
     setAncientShards(nextData.ancientShards);
     setVoidShards(nextData.voidShards);
     setMythicShards(nextData.mythicShards);
     setPityByShard(nextData.pityByShard || { ANCIENT: 0, VOID: 0, MYTHIC: 0 });
     setBestBossDamage(nextData.bestBossDamage);
     setRoster(nextData.roster);
-    setTeamIds(nextData.teamIds);
+    setTeamPresets(
+      Array.isArray(nextData.teamPresets) && nextData.teamPresets.length === 3
+        ? nextData.teamPresets
+        : [nextData.roster.slice(0, 4).map((h) => h.instanceId), [], []]
+    );
+    setActivePresetIdx(nextData.activePresetIdx || 0);
     setArtifacts(nextData.artifacts);
     setSummonHistory(nextData.summonHistory || []);
     setSelectedHeroForGear(nextData.roster[0]?.instanceId ?? '');
@@ -246,6 +285,21 @@ export default function App() {
     if (type === 'MYTHIC') setMythicShards((s) => Math.max(0, s - 1));
     else if (type === 'VOID') setVoidShards((s) => Math.max(0, s - 1));
     else setAncientShards((s) => Math.max(0, s - 1));
+  };
+
+  const recordStat = (uid: string, name: string, dmgAdd: number, healAdd: number) => {
+    setCombatStats((prev) => {
+      const cur = prev[uid] || { uid, name, damage: 0, healing: 0 };
+      return {
+        ...prev,
+        [uid]: {
+          uid,
+          name,
+          damage: cur.damage + dmgAdd,
+          healing: cur.healing + healAdd
+        }
+      };
+    });
   };
 
   const addPop = (targetUid: string, text: string, color: string) => {
@@ -334,6 +388,45 @@ export default function App() {
     );
   };
 
+  const awakenHeroStar = (instanceId: string) => {
+    const hero = roster.find((h) => h.instanceId === instanceId);
+    if (!hero || hero.rank >= 6) return;
+    const starCost = 800 + (hero.rank - 3) * 600;
+    if (silver < starCost) return;
+    setSilver((s) => s - starCost);
+    setRoster((prev) =>
+      prev.map((h) => (h.instanceId === instanceId ? { ...h, rank: h.rank + 1 } : h))
+    );
+    setSummonBanner(`Ранг героя повышен до ${hero.rank + 1}★!`);
+  };
+
+  const salvageDuplicateHero = (instanceId: string) => {
+    if (roster.length <= 1) return;
+    const hero = roster.find((h) => h.instanceId === instanceId);
+    if (!hero) return;
+    const stats = getHeroFullStats(hero, artifacts);
+    const silverGain =
+      stats.tpl.rarity === 'MYTHIC'
+        ? 2500
+        : stats.tpl.rarity === 'LEGENDARY'
+        ? 1200
+        : stats.tpl.rarity === 'EPIC'
+        ? 600
+        : 300;
+
+    setRoster((prev) => prev.filter((h) => h.instanceId !== instanceId));
+    setTeamPresets((prev) =>
+      prev.map((arr) => arr.filter((id) => id !== instanceId)) as [string[], string[], string[]]
+    );
+    setArtifacts((prev) =>
+      prev.map((a) => (a.equippedBy === instanceId ? { ...a, equippedBy: undefined } : a))
+    );
+    setSilver((s) => s + silverGain);
+    if (stats.tpl.rarity === 'MYTHIC') setVoidShards((v) => v + 1);
+    else if (stats.tpl.rarity === 'LEGENDARY') setAncientShards((a) => a + 1);
+    setSummonBanner(`Распылён ${stats.tpl.name}: +${silverGain} серебра`);
+  };
+
   const cycleAutoPriority = (instanceId: string) => {
     const order: AutoPriority[] = ['SMART', 'DEBUFF_FIRST', 'BUFF_FIRST', 'SAVE_A3'];
     setRoster((prev) =>
@@ -368,6 +461,53 @@ export default function App() {
     }
   };
 
+  const autoEquipBestForHero = (heroInstanceId: string) => {
+    const hero = roster.find((h) => h.instanceId === heroInstanceId);
+    if (!hero) return;
+    const s = getHeroFullStats(hero, artifacts);
+    const preferredSet: GearSet =
+      s.tpl.role.includes('Заливщик')
+        ? 'SPEED'
+        : s.tpl.role.includes('Ядовик') || s.tpl.role.includes('Контроллер')
+        ? 'ACCURACY'
+        : s.tpl.role.includes('Щитовик') || s.tpl.role.includes('Лекарь')
+        ? 'LIFESTEAL'
+        : 'CRIT_DMG';
+
+    const slots: GearSlot[] = ['WEAPON', 'ARMOR', 'BOOTS', 'GLOVES'];
+    const scoreArt = (a: Artifact) => {
+      const b = getArtifactScaledBonus(a);
+      return (
+        b.atk * 1.4 +
+        b.hp * 0.12 +
+        b.def * 1.1 +
+        b.spd * 12 +
+        b.critDmg * 8 +
+        b.acc * 5 +
+        (a.set === preferredSet ? 120 : 0)
+      );
+    };
+
+    const pickIds = new Set<string>();
+    for (const sl of slots) {
+      const candidates = artifacts.filter(
+        (a) => a.slot === sl && (!a.equippedBy || a.equippedBy === heroInstanceId)
+      );
+      if (candidates.length > 0) {
+        const best = [...candidates].sort((a, b) => scoreArt(b) - scoreArt(a))[0];
+        pickIds.add(best.id);
+      }
+    }
+
+    setArtifacts((prev) =>
+      prev.map((a) => {
+        if (pickIds.has(a.id)) return { ...a, equippedBy: heroInstanceId };
+        if (a.equippedBy === heroInstanceId) return { ...a, equippedBy: undefined };
+        return a;
+      })
+    );
+  };
+
   const toggleEquipArtifact = (artId: string, heroInstanceId: string) => {
     setArtifacts((prev) =>
       prev.map((a) => {
@@ -398,15 +538,20 @@ export default function App() {
   };
 
   const toggleHeroInTeam = (instanceId: string) => {
-    setTeamIds((prev) => {
-      if (prev.includes(instanceId)) {
-        if (prev.length <= 1) return prev;
-        return prev.filter((id) => id !== instanceId);
+    setTeamPresets((prev) => {
+      const curList = prev[activePresetIdx] || [];
+      let nextList: string[];
+      if (curList.includes(instanceId)) {
+        if (curList.length <= 1) return prev;
+        nextList = curList.filter((id) => id !== instanceId);
+      } else if (curList.length >= 4) {
+        nextList = [...curList.slice(1), instanceId];
+      } else {
+        nextList = [...curList, instanceId];
       }
-      if (prev.length >= 4) {
-        return [...prev.slice(1), instanceId];
-      }
-      return [...prev, instanceId];
+      const copy: [string[], string[], string[]] = [prev[0], prev[1], prev[2]];
+      copy[activePresetIdx] = nextList;
+      return copy;
     });
   };
 
@@ -461,6 +606,7 @@ export default function App() {
     if (!carryTeam) {
       setTotalBossDamage(0);
       setBossTurnsCount(0);
+      setCombatStats({});
     }
 
     const enemies =
@@ -473,18 +619,27 @@ export default function App() {
         : createCampaignWave(levelNum, waveNum);
 
     const prof = BOSS_PROFILES.find((b) => b.id === selectedBoss) || BOSS_PROFILES[0];
+    const twMod = getTowerModifier(levelNum);
     setTargetEnemyUid(enemies[0].uid);
     setLog(
       selectedMode === 'CLAN_BOSS'
         ? 'Клановый Босс: ярость растёт каждые 3 хода!'
         : selectedMode === 'BOSS_SELECT'
-        ? `Босс: ${prof.name} (Ур.${levelNum}) • Награда: ${prof.lootLabel}`
+        ? `Босс: ${prof.name} (Ур.${levelNum}) • Окно уязвимости каждые 6 ударов`
         : selectedMode === 'TOWER'
-        ? `Башня Испытаний — Этаж ${levelNum}`
+        ? `Башня Этаж ${levelNum} • ${twMod.label}`
         : `Кампания — Этап ${levelNum} (Волна ${waveNum}/2)`
     );
     setUnits([...buildActivePlayerTeam(carryTeam), ...enemies]);
     setScreen('BATTLE');
+  };
+
+  const runDailyContract = () => {
+    setContractsDone((c) => c + 1);
+    const silverGain = 650 + contractsDone * 120;
+    setSilver((s) => s + silverGain);
+    setAncientShards((a) => a + 1);
+    setSummonBanner(`Контракт выполнен: +${silverGain} серебра и +1 Древний осколок`);
   };
 
   const finishBattleWithResult = (side: 'PLAYER' | 'ENEMY') => {
@@ -629,6 +784,7 @@ export default function App() {
     if (busyRef.current) return;
     let stunned = false;
     let diedPoison = false;
+    const twMod = mode === 'TOWER' ? getTowerModifier(towerFloor).type : undefined;
 
     setUnits((prev) =>
       prev.map((u) => {
@@ -636,6 +792,7 @@ export default function App() {
         let hp = u.currentHp;
         let shield = u.shieldHp;
         let nextAtk = u.atk;
+        const nextVuln = u.vulnerableTurns && u.vulnerableTurns > 0 ? u.vulnerableTurns - 1 : 0;
 
         if (mode === 'CLAN_BOSS' && u.team === 'ENEMY') {
           setBossTurnsCount((c) => {
@@ -652,7 +809,7 @@ export default function App() {
         if (poisons > 0) {
           const hasDefDown = u.effects.some((e) => e.type === 'DEF_DOWN');
           const vexBonus = hasDefDown ? 1.25 : 1;
-          const poisBonus = 1 + (u.poisonPower || 0) / 100;
+          const poisBonus = 1 + (u.poisonPower || 0) / 100 + (twMod === 'POISON_BOOST' ? 0.4 : 0);
           const dmg = Math.round(u.maxHp * 0.05 * poisons * vexBonus * poisBonus);
           hp = Math.max(0, hp - dmg);
           if (u.team === 'ENEMY') {
@@ -663,13 +820,21 @@ export default function App() {
 
         if (hp <= 0) {
           diedPoison = true;
-          return { ...u, currentHp: 0, shieldHp: 0, isDead: true, turnMeter: 0, effects: [] };
+          return {
+            ...u,
+            currentHp: 0,
+            shieldHp: 0,
+            isDead: true,
+            turnMeter: 0,
+            effects: []
+          };
         }
 
         if (u.heroInstanceId?.includes('bastion') || u.heroInstanceId?.includes('aegis')) {
           const shieldAmt = Math.round(u.maxHp * 0.14);
           shield += shieldAmt;
           addPop(u.uid, `+${shieldAmt} ЩИТ`, '#fb923c');
+          recordStat(u.uid, u.name, 0, shieldAmt);
         }
 
         if (u.effects.some((e) => e.type === 'STUN')) {
@@ -688,6 +853,7 @@ export default function App() {
         return {
           ...u,
           atk: nextAtk,
+          vulnerableTurns: nextVuln,
           currentHp: hp,
           shieldHp: shield,
           effects: updatedEffects,
@@ -735,6 +901,7 @@ export default function App() {
     busyRef.current = true;
     setAttackingUid(caster.uid);
     setLog(`${caster.name}: «${skill.name}»`);
+    const twMod = mode === 'TOWER' ? getTowerModifier(towerFloor).type : undefined;
 
     setTimeout(() => {
       setUnits((prev) => {
@@ -764,6 +931,7 @@ export default function App() {
 
         let totalDealtByCaster = 0;
         let anyCritLanded = false;
+        const counterQueue: { defender: BattleUnit; attacker: BattleUnit }[] = [];
 
         const nextUnits = prev.map((u) => {
           let next =
@@ -779,6 +947,13 @@ export default function App() {
           if (!targetIds.has(next.uid)) return next;
 
           if (skill.targetType === 'ALL_ALLIES') {
+            if (skill.cleanseDebuffs) {
+              next = {
+                ...next,
+                effects: next.effects.filter((e) => !e.isDebuff)
+              };
+              addPop(next.uid, 'ОЧИЩЕНО', '#38bdf8');
+            }
             if (skill.tmChange) {
               next = { ...next, turnMeter: Math.min(120, next.turnMeter + skill.tmChange) };
               addPop(next.uid, `+${skill.tmChange}% ХОД`, '#38bdf8');
@@ -788,6 +963,7 @@ export default function App() {
               const heal = Math.round(next.maxHp * (skill.healPercent / 100) * healBoost);
               next = { ...next, currentHp: Math.min(next.maxHp, next.currentHp + heal) };
               addPop(next.uid, `+${heal}`, '#4ade80');
+              recordStat(caster.uid, caster.name, 0, heal);
             }
             if (skill.applyEffect) {
               const eff = skill.applyEffect;
@@ -816,7 +992,7 @@ export default function App() {
           const bonusDebuffChance = caster.heroInstanceId?.includes('borg') ? 15 : 0;
 
           for (let i = 0; i < hits; i++) {
-            const res = calculateDamage(caster, next, skill.multiplier);
+            const res = calculateDamage(caster, next, skill.multiplier, twMod);
             totalDmg += res.damage;
             if (res.isCrit) {
               crit = true;
@@ -871,6 +1047,16 @@ export default function App() {
           const dmgResult = applyDamageWithShield(next, totalDmg);
           totalDealtByCaster += totalDmg;
 
+          let nextHitCounter = next.hitCounter || 0;
+          let nextVulnTurns = next.vulnerableTurns || 0;
+          if (next.isBoss) {
+            nextHitCounter += 1;
+            if (nextHitCounter % 6 === 0) {
+              nextVulnTurns = 1;
+              addPop(next.uid, 'УЯЗВИМОСТЬ!', '#facc15');
+            }
+          }
+
           if (caster.team === 'PLAYER' && next.team === 'ENEMY') {
             setTotalBossDamage((d) => d + dmgResult.actualHpLoss);
           }
@@ -881,16 +1067,50 @@ export default function App() {
             crit ? '#facc15' : weak ? '#94a3b8' : '#f87171'
           );
 
+          const finalHp = dmgResult.newHp;
+          if (
+            finalHp > 0 &&
+            next.team === 'PLAYER' &&
+            caster.team === 'ENEMY' &&
+            (next.counterChance || 0) > 0 &&
+            Math.random() * 100 < (next.counterChance || 0)
+          ) {
+            counterQueue.push({ defender: next, attacker: caster });
+          }
+
           return {
             ...next,
-            currentHp: dmgResult.newHp,
+            hitCounter: nextHitCounter,
+            vulnerableTurns: nextVulnTurns,
+            currentHp: finalHp,
             shieldHp: dmgResult.newShield,
-            isDead: dmgResult.newHp <= 0,
-            effects: dmgResult.newHp <= 0 ? [] : dmgResult.updatedEffects
+            isDead: finalHp <= 0,
+            effects: finalHp <= 0 ? [] : dmgResult.updatedEffects
           };
         });
 
-        return nextUnits.map((u) => {
+        recordStat(caster.uid, caster.name, totalDealtByCaster, 0);
+
+        const withCounters = nextUnits.map((u) => {
+          const cItem = counterQueue.find((cq) => cq.attacker.uid === u.uid);
+          if (!cItem || u.isDead) return u;
+          const cDmg = Math.max(1, Math.round(cItem.defender.atk * 1.15));
+          const res = applyDamageWithShield(u, cDmg);
+          addPop(cItem.defender.uid, 'КОНТРА!', '#38bdf8');
+          addPop(u.uid, `-${cDmg}`, '#fb923c');
+          recordStat(cItem.defender.uid, cItem.defender.name, cDmg, 0);
+          if (u.team === 'ENEMY') {
+            setTotalBossDamage((d) => d + res.actualHpLoss);
+          }
+          return {
+            ...u,
+            currentHp: res.newHp,
+            shieldHp: res.newShield,
+            isDead: res.newHp <= 0
+          };
+        });
+
+        return withCounters.map((u) => {
           if (u.uid !== caster.uid || u.isDead) return u;
           let updated = { ...u };
           if (updated.lifestealPct && totalDealtByCaster > 0) {
@@ -899,6 +1119,7 @@ export default function App() {
               Math.round(totalDealtByCaster * (updated.lifestealPct / 100))
             );
             updated.currentHp = Math.min(updated.maxHp, updated.currentHp + vampHeal);
+            recordStat(u.uid, u.name, 0, vampHeal);
           }
           if (updated.heroInstanceId?.includes('mort') && anyCritLanded) {
             updated.turnMeter = Math.min(120, updated.turnMeter + 10);
@@ -937,7 +1158,9 @@ export default function App() {
         if (typeof parsed.towerFloor === 'number') setTowerFloor(parsed.towerFloor);
         if (typeof parsed.bestBossDamage === 'number') setBestBossDamage(parsed.bestBossDamage);
         if (Array.isArray(parsed.roster) && parsed.roster.length > 0) setRoster(parsed.roster);
-        if (Array.isArray(parsed.teamIds) && parsed.teamIds.length > 0) setTeamIds(parsed.teamIds);
+        if (Array.isArray(parsed.teamPresets) && parsed.teamPresets.length === 3) {
+          setTeamPresets(parsed.teamPresets);
+        }
         if (Array.isArray(parsed.artifacts)) setArtifacts(parsed.artifacts);
         if (Array.isArray(parsed.summonHistory)) setSummonHistory(parsed.summonHistory);
         setBackupStatus('Прогресс успешно загружен в активный аккаунт!');
@@ -1090,7 +1313,21 @@ export default function App() {
             </button>
             <span style={{ fontWeight: 900, fontSize: 13 }}>АРТЕФАКТЫ И РЕЙД-СТАТЫ</span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              onClick={() => autoEquipBestForHero(targetHero.instanceId)}
+              style={{
+                background: '#fbbf24',
+                color: '#090d16',
+                border: 'none',
+                borderRadius: 7,
+                padding: '3px 8px',
+                fontSize: 10,
+                fontWeight: 900
+              }}
+            >
+              Авто-подбор
+            </button>
             {heroFull.equipped.length > 0 && (
               <button
                 onClick={() => unequipAllFromHero(targetHero.instanceId)}
@@ -1176,6 +1413,8 @@ export default function App() {
             const equippedHere = art.equippedBy === targetHero.instanceId;
             const equippedElsewhere = art.equippedBy && art.equippedBy !== targetHero.instanceId;
             const upCost = 250 + (art.level - 1) * 180;
+            const diffAtk = equippedHere ? -b.atk : b.atk;
+            const diffSpd = equippedHere ? -b.spd : b.spd;
 
             return (
               <div
@@ -1196,7 +1435,10 @@ export default function App() {
                     <span style={{ color: '#fbbf24' }}>+{art.level}</span>
                   </div>
                   <div style={{ fontSize: 9, color: '#38bdf8', marginTop: 1 }}>
-                    {GEAR_SET_LABELS[art.set]} • {GEAR_SLOT_LABELS[art.slot]}
+                    {GEAR_SET_LABELS[art.set]} • {GEAR_SLOT_LABELS[art.slot]} •{' '}
+                    <span style={{ color: diffAtk >= 0 ? '#4ade80' : '#f87171' }}>
+                      ATK {diffAtk >= 0 ? `+${diffAtk}` : diffAtk} / SPD {diffSpd >= 0 ? `+${diffSpd}` : diffSpd}
+                    </span>
                   </div>
                   <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 2 }}>
                     HP +{b.hp} • ATK +{b.atk} • DEF +{b.def} • SPD +{b.spd} • CDMG +{b.critDmg}% • ACC +{b.acc}
@@ -1273,7 +1515,7 @@ export default function App() {
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
           <div style={{ minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 15, fontWeight: 900, color: '#fbbf24', letterSpacing: 1 }}>
                 STICKMAN RAID
               </span>
@@ -1294,6 +1536,37 @@ export default function App() {
                   A{idx + 1}
                 </button>
               ))}
+              {([0, 1, 2] as const).map((pIdx) => (
+                <button
+                  key={pIdx}
+                  onClick={() => setActivePresetIdx(pIdx)}
+                  style={{
+                    background: activePresetIdx === pIdx ? '#38bdf8' : '#0f172a',
+                    color: activePresetIdx === pIdx ? '#090d16' : '#94a3b8',
+                    border: '1px solid #334155',
+                    borderRadius: 5,
+                    padding: '1px 5px',
+                    fontSize: 8,
+                    fontWeight: 900
+                  }}
+                >
+                  Пачка {pIdx + 1}
+                </button>
+              ))}
+              <button
+                onClick={runDailyContract}
+                style={{
+                  background: '#1e293b',
+                  color: '#4ade80',
+                  border: '1px solid #334155',
+                  borderRadius: 5,
+                  padding: '1px 6px',
+                  fontSize: 8,
+                  fontWeight: 900
+                }}
+              >
+                Контракт ({contractsDone})
+              </button>
             </div>
             <div
               style={{
@@ -1305,7 +1578,7 @@ export default function App() {
               }}
             >
               {leaderFull ? `${leaderFull.tpl.auraLabel} • ` : ''}
-              Пачка ({activeTeamNames.length}/4): {activeTeamNames.join(', ')}
+              Пачка {activePresetIdx + 1} ({activeTeamNames.length}/4): {activeTeamNames.join(', ')}
             </div>
           </div>
           <div style={{ display: 'flex', gap: 5, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
@@ -1468,7 +1741,9 @@ export default function App() {
           >
             <div>
               <div style={{ fontSize: 12, fontWeight: 900, color: '#c084fc' }}>БАШНЯ</div>
-              <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 2 }}>Этаж {towerFloor}/20</div>
+              <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 2 }}>
+                Этаж {towerFloor}/20 • {getTowerModifier(towerFloor).label}
+              </div>
               <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 2 }}>
                 Осколки за каждый этаж
               </div>
@@ -1580,7 +1855,7 @@ export default function App() {
               ← Меню
             </button>
             <span style={{ fontWeight: 900, fontSize: 12 }}>
-              РОСТЕР ({roster.length} открыто / 300 в базе) • Пачка {teamIds.length}/4
+              РОСТЕР ({roster.length} открыто / 300 в базе) • Пачка {activePresetIdx + 1}: {teamIds.length}/4
             </span>
           </div>
 
@@ -1690,6 +1965,7 @@ export default function App() {
             const prio: AutoPriority = h.autoPriority || 'SMART';
             const inTeam = teamIds.includes(h.instanceId);
             const upCost = 220 + h.level * 95;
+            const starCost = 800 + (h.rank - 3) * 600;
 
             return (
               <div
@@ -1728,7 +2004,7 @@ export default function App() {
                           padding: '0 4px'
                         }}
                       >
-                        {rarityInfo.label} {'★'.repeat(rarityInfo.stars)}
+                        {rarityInfo.label} {'★'.repeat(h.rank)}
                       </span>
                     </div>
                     <div style={{ fontSize: 9, color: '#94a3b8' }}>
@@ -1738,12 +2014,12 @@ export default function App() {
                       HP {stats.maxHp} • ATK {stats.atk} • DEF {stats.def} • SPD {stats.spd} • Пробой {stats.armorPen}%
                     </div>
                     <div style={{ fontSize: 8, color: '#fbbf24', marginTop: 1 }}>
-                      Пасс ({stats.tpl.passiveName}): {stats.tpl.passiveHint} • Боссы +{stats.bossBonus}%
+                      Пасс ({stats.tpl.passiveName}): {stats.tpl.passiveHint} • Контра {stats.tpl.counterChance}%
                     </div>
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', gap: 5, marginTop: 6 }}>
+                <div style={{ display: 'flex', gap: 4, marginTop: 6, flexWrap: 'wrap' }}>
                   <button
                     onClick={() => toggleHeroInTeam(h.instanceId)}
                     style={{
@@ -1751,8 +2027,8 @@ export default function App() {
                       color: inTeam ? '#090d16' : '#f8fafc',
                       border: '1px solid #334155',
                       borderRadius: 7,
-                      padding: '4px 7px',
-                      fontSize: 10,
+                      padding: '3px 6px',
+                      fontSize: 9,
                       fontWeight: 900
                     }}
                   >
@@ -1761,17 +2037,13 @@ export default function App() {
                   <button
                     onClick={() => cycleAutoPriority(h.instanceId)}
                     style={{
-                      flex: 1,
                       background: '#0f172a',
                       color: '#38bdf8',
                       border: '1px solid #334155',
                       borderRadius: 7,
-                      padding: '4px 6px',
+                      padding: '3px 6px',
                       fontSize: 9,
-                      fontWeight: 800,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap'
+                      fontWeight: 800
                     }}
                   >
                     АВТО: {AUTO_PRIORITY_LABELS[prio]}
@@ -1784,13 +2056,13 @@ export default function App() {
                       color: h.level >= MAX_HERO_LEVEL ? '#64748b' : '#4ade80',
                       border: '1px solid #334155',
                       borderRadius: 7,
-                      padding: '4px 7px',
-                      fontSize: 10,
+                      padding: '3px 6px',
+                      fontSize: 9,
                       fontWeight: 800,
                       opacity: silver < upCost || h.level >= MAX_HERO_LEVEL ? 0.5 : 1
                     }}
                   >
-                    {h.level >= MAX_HERO_LEVEL ? 'МАКС' : `+Ур (🪙 ${upCost})`}
+                    {h.level >= MAX_HERO_LEVEL ? 'МАКС' : `+Ур (${upCost})`}
                   </button>
                   <button
                     disabled={silver < upCost || h.level >= MAX_HERO_LEVEL}
@@ -1800,7 +2072,7 @@ export default function App() {
                       color: h.level >= MAX_HERO_LEVEL ? '#64748b' : '#fbbf24',
                       border: '1px solid #334155',
                       borderRadius: 7,
-                      padding: '4px 6px',
+                      padding: '3px 6px',
                       fontSize: 9,
                       fontWeight: 800,
                       opacity: silver < upCost || h.level >= MAX_HERO_LEVEL ? 0.5 : 1
@@ -1808,6 +2080,40 @@ export default function App() {
                   >
                     +5
                   </button>
+                  {h.rank < 6 && (
+                    <button
+                      disabled={silver < starCost}
+                      onClick={() => awakenHeroStar(h.instanceId)}
+                      style={{
+                        background: '#0f172a',
+                        color: '#facc15',
+                        border: '1px solid #334155',
+                        borderRadius: 7,
+                        padding: '3px 6px',
+                        fontSize: 9,
+                        fontWeight: 800,
+                        opacity: silver < starCost ? 0.5 : 1
+                      }}
+                    >
+                      +★ ({starCost})
+                    </button>
+                  )}
+                  {roster.length > 1 && (
+                    <button
+                      onClick={() => salvageDuplicateHero(h.instanceId)}
+                      style={{
+                        background: '#0f172a',
+                        color: '#f87171',
+                        border: '1px solid #334155',
+                        borderRadius: 7,
+                        padding: '3px 6px',
+                        fontSize: 9,
+                        fontWeight: 800
+                      }}
+                    >
+                      Распыл
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -1821,6 +2127,9 @@ export default function App() {
   const manualTurn = activeUnit && activeUnit.team === 'PLAYER' && !isAuto;
   const players = units.filter((u) => u.team === 'PLAYER');
   const enemies = units.filter((u) => u.team === 'ENEMY');
+  const turnQueue = [...units.filter((u) => !u.isDead)]
+    .sort((a, b) => b.turnMeter - a.turnMeter)
+    .slice(0, 6);
 
   return (
     <div
@@ -1851,7 +2160,7 @@ export default function App() {
           flexShrink: 0
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden' }}>
           <button
             onClick={() => {
               busyRef.current = false;
@@ -1879,10 +2188,29 @@ export default function App() {
               ? `БАШНЯ ${towerFloor}`
               : `ЭТАП ${stage} (${campaignWave}/2)`}
           </span>
+          <div style={{ display: 'flex', gap: 3, alignItems: 'center' }}>
+            {turnQueue.map((tu) => (
+              <span
+                key={tu.uid}
+                style={{
+                  fontSize: 8,
+                  fontWeight: 800,
+                  color: tu.team === 'PLAYER' ? '#4ade80' : '#fb7185',
+                  background: '#0f172a',
+                  border: `1px solid ${tu.color}66`,
+                  borderRadius: 4,
+                  padding: '1px 4px',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                {tu.name.split(' ')[0]}
+              </span>
+            ))}
+          </div>
           <span
             style={{
               color: '#94a3b8',
-              fontSize: 11,
+              fontSize: 10,
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis'
@@ -1972,10 +2300,11 @@ export default function App() {
         }}
       >
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '2px 14px' }}>
-          {players.map((p) => (
+          {players.map((p, idx) => (
             <div key={p.uid} style={{ position: 'relative' }}>
               <Stickman
                 unit={p}
+                isLeader={idx === 0}
                 isActive={activeUid === p.uid}
                 isTargeted={false}
                 isAttacking={attackingUid === p.uid}
@@ -2077,7 +2406,7 @@ export default function App() {
             style={{
               position: 'absolute',
               inset: 0,
-              background: 'rgba(9, 13, 22, 0.9)',
+              background: 'rgba(9, 13, 22, 0.92)',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
@@ -2090,7 +2419,7 @@ export default function App() {
           >
             <div
               style={{
-                fontSize: 24,
+                fontSize: 22,
                 fontWeight: 900,
                 color: mode === 'CLAN_BOSS' || winner === 'PLAYER' ? '#fbbf24' : '#f43f5e'
               }}
@@ -2102,9 +2431,28 @@ export default function App() {
                 : 'ПОРАЖЕНИЕ'}
             </div>
             {rewardText && (
-              <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 6 }}>{rewardText}</div>
+              <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 4 }}>{rewardText}</div>
             )}
-            <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center', marginTop: 6 }}>
+              {Object.values(combatStatsRef.current)
+                .filter((cs) => cs.damage > 0 || cs.healing > 0)
+                .map((cs) => (
+                  <span
+                    key={cs.uid}
+                    style={{
+                      background: '#0f172a',
+                      border: '1px solid #334155',
+                      borderRadius: 6,
+                      padding: '2px 7px',
+                      fontSize: 9,
+                      color: '#e2e8f0'
+                    }}
+                  >
+                    {cs.name.split(' ')[0]}: ⚔ {cs.damage.toLocaleString('ru-RU')} • 💚 {cs.healing.toLocaleString('ru-RU')}
+                  </span>
+                ))}
+            </div>
+            <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
               <button
                 onClick={() =>
                   startBattle(
@@ -2208,6 +2556,7 @@ export default function App() {
             <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
               {activeUnit.skills.map((sk, idx) => {
                 const cd = sk.currentCooldown > 0;
+                const isReadyUlt = idx === 2 && !cd;
                 return (
                   <button
                     key={sk.id}
@@ -2221,10 +2570,15 @@ export default function App() {
                       width: 138,
                       height: 44,
                       borderRadius: 7,
-                      border: cd ? '1px solid #1e293b' : '1px solid rgba(251, 191, 36, 0.55)',
+                      border: cd
+                        ? '1px solid #1e293b'
+                        : isReadyUlt
+                        ? '1.5px solid #facc15'
+                        : '1px solid rgba(251, 191, 36, 0.55)',
                       background: cd ? '#090d16' : '#1e293b',
                       color: '#fff',
                       opacity: cd ? 0.55 : 1,
+                      boxShadow: isReadyUlt ? '0 0 8px rgba(250,204,21,0.45)' : 'none',
                       textAlign: 'left',
                       padding: '3px 7px',
                       display: 'flex',
