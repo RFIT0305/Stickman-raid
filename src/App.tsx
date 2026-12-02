@@ -22,14 +22,17 @@ import {
   getArtifactScaledBonus,
   getEffectiveSpeed,
   getHeroFullStats,
+  MAX_HERO_LEVEL,
   OwnedHero,
   pickAutoSkill,
   RARITY_LABELS,
   Rarity,
   rollSummonByShard,
   SHARD_INFO,
+  SHARD_PITY_LIMITS,
   ShardType,
-  Skill
+  Skill,
+  SummonLogEntry
 } from './battleData';
 import { Stickman } from './Stickman';
 
@@ -40,50 +43,101 @@ interface PopText {
   color: string;
 }
 
-const SAVE_KEY = 'stickman_raid_save_v5';
+interface AccountSaveData {
+  stage: number;
+  selectedBoss: BossId;
+  bossTier: number;
+  towerFloor: number;
+  silver: number;
+  ancientShards: number;
+  voidShards: number;
+  mythicShards: number;
+  pityByShard: Record<ShardType, number>;
+  bestBossDamage: number;
+  roster: OwnedHero[];
+  teamIds: string[];
+  artifacts: Artifact[];
+  summonHistory: SummonLogEntry[];
+}
+
+const ACCOUNTS_KEY = 'stickman_raid_accounts_v6';
+const ACTIVE_ACC_KEY = 'stickman_raid_active_acc_v6';
+const ACCOUNT_NAMES = ['Аккаунт 1', 'Аккаунт 2', 'Аккаунт 3'];
+
+const createDefaultAccountData = (): AccountSaveData => {
+  const starterRoster = createStarterRoster();
+  return {
+    stage: 1,
+    selectedBoss: 'GOLEM_SPD',
+    bossTier: 1,
+    towerFloor: 1,
+    silver: 2500,
+    ancientShards: 10,
+    voidShards: 5,
+    mythicShards: 2,
+    pityByShard: { ANCIENT: 0, VOID: 0, MYTHIC: 0 },
+    bestBossDamage: 0,
+    roster: starterRoster,
+    teamIds: starterRoster.map((h) => h.instanceId),
+    artifacts: createStarterArtifacts(),
+    summonHistory: []
+  };
+};
 
 export default function App() {
-  const loadSaved = () => {
+  const initialLoad = useRef(() => {
     try {
-      const raw = localStorage.getItem(SAVE_KEY);
-      if (!raw) return null;
-      return JSON.parse(raw);
+      const rawMap = localStorage.getItem(ACCOUNTS_KEY);
+      const activeId = localStorage.getItem(ACTIVE_ACC_KEY) || 'acc_1';
+      const parsedMap: Record<string, AccountSaveData> = rawMap ? JSON.parse(rawMap) : {};
+      if (!parsedMap.acc_1) parsedMap.acc_1 = createDefaultAccountData();
+      if (!parsedMap.acc_2) parsedMap.acc_2 = createDefaultAccountData();
+      if (!parsedMap.acc_3) parsedMap.acc_3 = createDefaultAccountData();
+      const cur = parsedMap[activeId] || parsedMap.acc_1;
+      return { activeId, accountsMap: parsedMap, cur };
     } catch {
-      return null;
+      const fallback = createDefaultAccountData();
+      return {
+        activeId: 'acc_1',
+        accountsMap: { acc_1: fallback, acc_2: createDefaultAccountData(), acc_3: createDefaultAccountData() },
+        cur: fallback
+      };
     }
-  };
+  }).current();
 
-  const saved = useRef(loadSaved()).current;
+  const [activeAccountId, setActiveAccountId] = useState<string>(initialLoad.activeId);
+  const [accountsMap, setAccountsMap] = useState<Record<string, AccountSaveData>>(initialLoad.accountsMap);
 
   const [screen, setScreen] = useState<'MENU' | 'ROSTER' | 'GEAR' | 'BACKUP' | 'BATTLE'>('MENU');
   const [mode, setMode] = useState<BattleMode>('CAMPAIGN');
-  const [stage, setStage] = useState<number>(saved?.stage ?? 1);
+  const [stage, setStage] = useState<number>(initialLoad.cur.stage);
   const [campaignWave, setCampaignWave] = useState<1 | 2>(1);
-  const [selectedBoss, setSelectedBoss] = useState<BossId>(saved?.selectedBoss ?? 'GOLEM_SPD');
-  const [bossTier, setBossTier] = useState<number>(saved?.bossTier ?? 1);
-  const [towerFloor, setTowerFloor] = useState<number>(saved?.towerFloor ?? 1);
-  const [silver, setSilver] = useState<number>(saved?.silver ?? 1500);
+  const [selectedBoss, setSelectedBoss] = useState<BossId>(initialLoad.cur.selectedBoss);
+  const [bossTier, setBossTier] = useState<number>(initialLoad.cur.bossTier);
+  const [towerFloor, setTowerFloor] = useState<number>(initialLoad.cur.towerFloor);
+  const [silver, setSilver] = useState<number>(initialLoad.cur.silver);
 
-  const [ancientShards, setAncientShards] = useState<number>(saved?.ancientShards ?? 4);
-  const [voidShards, setVoidShards] = useState<number>(saved?.voidShards ?? 2);
-  const [mythicShards, setMythicShards] = useState<number>(saved?.mythicShards ?? 1);
-  const [mythicPity, setMythicPity] = useState<number>(saved?.mythicPity ?? 0);
+  const [ancientShards, setAncientShards] = useState<number>(initialLoad.cur.ancientShards);
+  const [voidShards, setVoidShards] = useState<number>(initialLoad.cur.voidShards);
+  const [mythicShards, setMythicShards] = useState<number>(initialLoad.cur.mythicShards);
+  const [pityByShard, setPityByShard] = useState<Record<ShardType, number>>(
+    initialLoad.cur.pityByShard || { ANCIENT: 0, VOID: 0, MYTHIC: 0 }
+  );
   const [selectedShard, setSelectedShard] = useState<ShardType>('ANCIENT');
   const [rarityFilter, setRarityFilter] = useState<'ALL' | Rarity>('ALL');
+  const [summonHistory, setSummonHistory] = useState<SummonLogEntry[]>(
+    initialLoad.cur.summonHistory || []
+  );
 
-  const [bestBossDamage, setBestBossDamage] = useState<number>(saved?.bestBossDamage ?? 0);
+  const [bestBossDamage, setBestBossDamage] = useState<number>(initialLoad.cur.bestBossDamage);
   const [totalBossDamage, setTotalBossDamage] = useState<number>(0);
   const [bossTurnsCount, setBossTurnsCount] = useState<number>(0);
 
-  const [roster, setRoster] = useState<OwnedHero[]>(() => saved?.roster ?? createStarterRoster());
-  const [teamIds, setTeamIds] = useState<string[]>(
-    () => saved?.teamIds ?? createStarterRoster().map((h) => h.instanceId)
-  );
-  const [artifacts, setArtifacts] = useState<Artifact[]>(
-    () => saved?.artifacts ?? createStarterArtifacts()
-  );
+  const [roster, setRoster] = useState<OwnedHero[]>(() => initialLoad.cur.roster);
+  const [teamIds, setTeamIds] = useState<string[]>(() => initialLoad.cur.teamIds);
+  const [artifacts, setArtifacts] = useState<Artifact[]>(() => initialLoad.cur.artifacts);
   const [selectedHeroForGear, setSelectedHeroForGear] = useState<string>(
-    () => saved?.roster?.[0]?.instanceId ?? createStarterRoster()[0].instanceId
+    () => initialLoad.cur.roster[0]?.instanceId ?? ''
   );
 
   const [summonBanner, setSummonBanner] = useState<string>('');
@@ -110,30 +164,7 @@ export default function App() {
   const totalBossDamageRef = useRef(0);
   totalBossDamageRef.current = totalBossDamage;
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        SAVE_KEY,
-        JSON.stringify({
-          stage,
-          selectedBoss,
-          bossTier,
-          towerFloor,
-          silver,
-          ancientShards,
-          voidShards,
-          mythicShards,
-          mythicPity,
-          bestBossDamage,
-          roster,
-          teamIds,
-          artifacts
-        })
-      );
-    } catch {
-      // Игнорируем ошибку квоты хранилища
-    }
-  }, [
+  const getCurrentSnapshot = (): AccountSaveData => ({
     stage,
     selectedBoss,
     bossTier,
@@ -142,12 +173,71 @@ export default function App() {
     ancientShards,
     voidShards,
     mythicShards,
-    mythicPity,
+    pityByShard,
     bestBossDamage,
     roster,
     teamIds,
-    artifacts
+    artifacts,
+    summonHistory
+  });
+
+  useEffect(() => {
+    try {
+      const snap = getCurrentSnapshot();
+      const updatedMap = { ...accountsMap, [activeAccountId]: snap };
+      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(updatedMap));
+      localStorage.setItem(ACTIVE_ACC_KEY, activeAccountId);
+    } catch {
+      // Игнорируем ошибку квоты хранилища
+    }
+  }, [
+    activeAccountId,
+    stage,
+    selectedBoss,
+    bossTier,
+    towerFloor,
+    silver,
+    ancientShards,
+    voidShards,
+    mythicShards,
+    pityByShard,
+    bestBossDamage,
+    roster,
+    teamIds,
+    artifacts,
+    summonHistory
   ]);
+
+  const switchAccount = (targetId: string) => {
+    if (targetId === activeAccountId) return;
+    const snap = getCurrentSnapshot();
+    const nextMap: Record<string, AccountSaveData> = {
+      ...accountsMap,
+      [activeAccountId]: snap
+    };
+    const nextData = nextMap[targetId] || createDefaultAccountData();
+    nextMap[targetId] = nextData;
+
+    setAccountsMap(nextMap);
+    setActiveAccountId(targetId);
+    setStage(nextData.stage);
+    setCampaignWave(1);
+    setSelectedBoss(nextData.selectedBoss);
+    setBossTier(nextData.bossTier);
+    setTowerFloor(nextData.towerFloor);
+    setSilver(nextData.silver);
+    setAncientShards(nextData.ancientShards);
+    setVoidShards(nextData.voidShards);
+    setMythicShards(nextData.mythicShards);
+    setPityByShard(nextData.pityByShard || { ANCIENT: 0, VOID: 0, MYTHIC: 0 });
+    setBestBossDamage(nextData.bestBossDamage);
+    setRoster(nextData.roster);
+    setTeamIds(nextData.teamIds);
+    setArtifacts(nextData.artifacts);
+    setSummonHistory(nextData.summonHistory || []);
+    setSelectedHeroForGear(nextData.roster[0]?.instanceId ?? '');
+    setSummonBanner(`Переключено на профиль: ${targetId.replace('acc_', 'Аккаунт ')}`);
+  };
 
   const getShardCount = (type: ShardType) =>
     type === 'MYTHIC' ? mythicShards : type === 'VOID' ? voidShards : ancientShards;
@@ -174,7 +264,7 @@ export default function App() {
     }
     setTimeout(() => {
       setHitUids(new Set());
-    }, 220);
+    }, 240);
   };
 
   const applyDamageWithShield = (unit: BattleUnit, dmg: number) => {
@@ -203,13 +293,13 @@ export default function App() {
   const summonHero = () => {
     if (getShardCount(selectedShard) <= 0) {
       setSummonBanner(
-        `Нет осколков типа «${SHARD_INFO[selectedShard].label}»! Фарми их в боях.`
+        `Нет осколков «${SHARD_INFO[selectedShard].label}»! Фарми их в боях или на боссах.`
       );
       return;
     }
     spendShard(selectedShard);
-    const { template, nextMythicPity } = rollSummonByShard(selectedShard, mythicPity);
-    setMythicPity(nextMythicPity);
+    const { template, nextPityByShard, wasPity } = rollSummonByShard(selectedShard, pityByShard);
+    setPityByShard(nextPityByShard);
 
     const startRank =
       template.rarity === 'MYTHIC'
@@ -229,8 +319,18 @@ export default function App() {
     };
     setRoster((prev) => [...prev, newHero]);
     setSelectedHeroForGear(newHero.instanceId);
+    setSummonHistory((prev) => [
+      {
+        id: `sm_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        heroName: template.name,
+        rarity: template.rarity,
+        shard: selectedShard,
+        wasPity
+      },
+      ...prev.slice(0, 24)
+    ]);
     setSummonBanner(
-      `Призван [${RARITY_LABELS[template.rarity].label}]: ${template.name} (${template.role})`
+      `${wasPity ? '★ ПО ГАРАНТУ ★ ' : ''}[${RARITY_LABELS[template.rarity].label}]: ${template.name} (${template.role})`
     );
   };
 
@@ -245,15 +345,27 @@ export default function App() {
     );
   };
 
-  const upgradeHeroLevel = (instanceId: string) => {
+  const upgradeHeroLevel = (instanceId: string, step = 1) => {
     const hero = roster.find((h) => h.instanceId === instanceId);
-    if (!hero) return;
-    const cost = 350 + (hero.level - 1) * 200;
-    if (silver < cost || hero.level >= 15) return;
-    setSilver((s) => s - cost);
-    setRoster((prev) =>
-      prev.map((h) => (h.instanceId === instanceId ? { ...h, level: h.level + 1 } : h))
-    );
+    if (!hero || hero.level >= MAX_HERO_LEVEL) return;
+    let curLvl = hero.level;
+    let spent = 0;
+    let gained = 0;
+
+    for (let i = 0; i < step && curLvl < MAX_HERO_LEVEL; i++) {
+      const cost = 220 + curLvl * 95;
+      if (silver - spent < cost) break;
+      spent += cost;
+      curLvl += 1;
+      gained += 1;
+    }
+
+    if (gained > 0) {
+      setSilver((s) => s - spent);
+      setRoster((prev) =>
+        prev.map((h) => (h.instanceId === instanceId ? { ...h, level: curLvl } : h))
+      );
+    }
   };
 
   const toggleEquipArtifact = (artId: string, heroInstanceId: string) => {
@@ -301,8 +413,14 @@ export default function App() {
   const buildActivePlayerTeam = (preserveHpFrom?: BattleUnit[]): BattleUnit[] => {
     const chosen = roster.filter((h) => teamIds.includes(h.instanceId)).slice(0, 4);
     const list = chosen.length > 0 ? chosen : roster.slice(0, 4);
+    const leaderStats = getHeroFullStats(list[0], artifacts);
+    const leaderAura = {
+      auraType: leaderStats.tpl.auraType,
+      auraValue: leaderStats.tpl.auraValue
+    };
+
     return list.map((h, idx) => {
-      const built = buildBattleUnitFromOwned(h, artifacts, idx);
+      const built = buildBattleUnitFromOwned(h, artifacts, idx, leaderAura);
       const prevUnit = preserveHpFrom?.find(
         (u) => u.team === 'PLAYER' && u.heroInstanceId === h.instanceId && !u.isDead
       );
@@ -318,7 +436,12 @@ export default function App() {
     });
   };
 
-  const startBattle = (selectedMode: BattleMode, levelNum = 1, waveNum: 1 | 2 = 1, carryTeam?: BattleUnit[]) => {
+  const startBattle = (
+    selectedMode: BattleMode,
+    levelNum = 1,
+    waveNum: 1 | 2 = 1,
+    carryTeam?: BattleUnit[]
+  ) => {
     busyRef.current = false;
     setMode(selectedMode);
     if (selectedMode === 'CAMPAIGN') {
@@ -792,21 +915,7 @@ export default function App() {
   };
 
   if (screen === 'BACKUP') {
-    const currentSnapshot = JSON.stringify({
-      stage,
-      selectedBoss,
-      bossTier,
-      towerFloor,
-      silver,
-      ancientShards,
-      voidShards,
-      mythicShards,
-      mythicPity,
-      bestBossDamage,
-      roster,
-      teamIds,
-      artifacts
-    });
+    const currentSnapshot = JSON.stringify(getCurrentSnapshot());
 
     const handleImport = () => {
       try {
@@ -815,7 +924,13 @@ export default function App() {
         if (typeof parsed.ancientShards === 'number') setAncientShards(parsed.ancientShards);
         if (typeof parsed.voidShards === 'number') setVoidShards(parsed.voidShards);
         if (typeof parsed.mythicShards === 'number') setMythicShards(parsed.mythicShards);
-        if (typeof parsed.mythicPity === 'number') setMythicPity(parsed.mythicPity);
+        if (parsed.pityByShard) {
+          setPityByShard({
+            ANCIENT: Number(parsed.pityByShard.ANCIENT) || 0,
+            VOID: Number(parsed.pityByShard.VOID) || 0,
+            MYTHIC: Number(parsed.pityByShard.MYTHIC) || 0
+          });
+        }
         if (typeof parsed.stage === 'number') setStage(parsed.stage);
         if (parsed.selectedBoss) setSelectedBoss(parsed.selectedBoss);
         if (typeof parsed.bossTier === 'number') setBossTier(parsed.bossTier);
@@ -824,7 +939,8 @@ export default function App() {
         if (Array.isArray(parsed.roster) && parsed.roster.length > 0) setRoster(parsed.roster);
         if (Array.isArray(parsed.teamIds) && parsed.teamIds.length > 0) setTeamIds(parsed.teamIds);
         if (Array.isArray(parsed.artifacts)) setArtifacts(parsed.artifacts);
-        setBackupStatus('Прогресс успешно загружен из JSON!');
+        if (Array.isArray(parsed.summonHistory)) setSummonHistory(parsed.summonHistory);
+        setBackupStatus('Прогресс успешно загружен в активный аккаунт!');
       } catch {
         setBackupStatus('Ошибка: проверь формат JSON-строки.');
       }
@@ -860,38 +976,57 @@ export default function App() {
           >
             ← Меню
           </button>
-          <span style={{ fontWeight: 900, fontSize: 13 }}>СОХРАНЕНИЕ И БЭКАП (JSON)</span>
+          <span style={{ fontWeight: 900, fontSize: 13 }}>
+            АККАУНТЫ И БЭКАП ({activeAccountId.replace('acc_', 'Аккаунт ')})
+          </span>
           <span style={{ fontSize: 10, color: '#4ade80' }}>Автосохранение активно</span>
         </div>
 
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          {(['acc_1', 'acc_2', 'acc_3'] as const).map((accId, idx) => (
+            <button
+              key={accId}
+              onClick={() => switchAccount(accId)}
+              style={{
+                background: activeAccountId === accId ? '#fbbf24' : '#1e293b',
+                color: activeAccountId === accId ? '#090d16' : '#f8fafc',
+                border: '1px solid #334155',
+                borderRadius: 7,
+                padding: '5px 10px',
+                fontWeight: 900,
+                fontSize: 10
+              }}
+            >
+              {ACCOUNT_NAMES[idx]}
+            </button>
+          ))}
           <button
             onClick={() => {
               setBackupText(currentSnapshot);
               setBackupStatus('Свежий сейв выведен в поле ниже — скопируй его.');
             }}
             style={{
-              background: '#fbbf24',
-              color: '#090d16',
-              border: 'none',
-              borderRadius: 7,
-              padding: '6px 12px',
-              fontWeight: 900,
-              fontSize: 11
-            }}
-          >
-            Сформировать бэкап
-          </button>
-          <button
-            onClick={handleImport}
-            style={{
               background: '#38bdf8',
               color: '#090d16',
               border: 'none',
               borderRadius: 7,
-              padding: '6px 12px',
+              padding: '5px 10px',
               fontWeight: 900,
-              fontSize: 11
+              fontSize: 10
+            }}
+          >
+            Сформировать JSON
+          </button>
+          <button
+            onClick={handleImport}
+            style={{
+              background: '#4ade80',
+              color: '#090d16',
+              border: 'none',
+              borderRadius: 7,
+              padding: '5px 10px',
+              fontWeight: 900,
+              fontSize: 10
             }}
           >
             Восстановить из текста
@@ -1110,12 +1245,12 @@ export default function App() {
   }
 
   if (screen === 'MENU') {
-    const activeTeamNames = roster
-      .filter((h) => teamIds.includes(h.instanceId))
-      .map((h) => {
-        const s = getHeroFullStats(h, artifacts);
-        return `${s.tpl.name} (${h.level} ур.)`;
-      });
+    const teamHeroes = roster.filter((h) => teamIds.includes(h.instanceId)).slice(0, 4);
+    const leaderFull = teamHeroes[0] ? getHeroFullStats(teamHeroes[0], artifacts) : null;
+    const activeTeamNames = teamHeroes.map((h) => {
+      const s = getHeroFullStats(h, artifacts);
+      return `${s.tpl.name} (${h.level} ур.)`;
+    });
 
     const curBossProf = BOSS_PROFILES.find((b) => b.id === selectedBoss) || BOSS_PROFILES[0];
 
@@ -1138,8 +1273,27 @@ export default function App() {
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 15, fontWeight: 900, color: '#fbbf24', letterSpacing: 1 }}>
-              STICKMAN RAID
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: 15, fontWeight: 900, color: '#fbbf24', letterSpacing: 1 }}>
+                STICKMAN RAID
+              </span>
+              {(['acc_1', 'acc_2', 'acc_3'] as const).map((accId, idx) => (
+                <button
+                  key={accId}
+                  onClick={() => switchAccount(accId)}
+                  style={{
+                    background: activeAccountId === accId ? '#fbbf24' : '#0f172a',
+                    color: activeAccountId === accId ? '#090d16' : '#94a3b8',
+                    border: '1px solid #334155',
+                    borderRadius: 5,
+                    padding: '1px 5px',
+                    fontSize: 8,
+                    fontWeight: 900
+                  }}
+                >
+                  A{idx + 1}
+                </button>
+              ))}
             </div>
             <div
               style={{
@@ -1150,8 +1304,8 @@ export default function App() {
                 textOverflow: 'ellipsis'
               }}
             >
-              Рекорд КБ: {bestBossDamage.toLocaleString('ru-RU')} • Пачка ({activeTeamNames.length}/4):{' '}
-              {activeTeamNames.join(', ')}
+              {leaderFull ? `${leaderFull.tpl.auraLabel} • ` : ''}
+              Пачка ({activeTeamNames.length}/4): {activeTeamNames.join(', ')}
             </div>
           </div>
           <div style={{ display: 'flex', gap: 5, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
@@ -1167,7 +1321,7 @@ export default function App() {
                 fontWeight: 900
               }}
             >
-              Герои (66)
+              Герои (300)
             </button>
             <button
               onClick={() => setScreen('GEAR')}
@@ -1349,9 +1503,11 @@ export default function App() {
           >
             <div>
               <div style={{ fontSize: 12, fontWeight: 900, color: '#f43f5e' }}>КЛАН БОСС</div>
-              <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 2 }}>Ярость каждые 3 хода</div>
+              <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 2 }}>
+                Рекорд: {bestBossDamage.toLocaleString('ru-RU')}
+              </div>
               <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 2 }}>
-                Войд и миф. осколки за урон
+                Ярость каждые 3 хода
               </div>
             </div>
             <button
@@ -1373,7 +1529,7 @@ export default function App() {
         </div>
 
         <div style={{ fontSize: 9, color: '#64748b', textAlign: 'center' }}>
-          66 героев • Рейд-статы (Пробой, Яды, Боссы, Контр-ACC) • Выбор боссов • 2 волны в Кампании • Башня
+          300 героев (60 редких • 60 эпиков • 165 легенд • 15 мификов) • Уровни до {MAX_HERO_LEVEL} • Гаранты 110 / 120 / 150
         </div>
       </div>
     );
@@ -1387,6 +1543,9 @@ export default function App() {
             const s = getHeroFullStats(h, artifacts);
             return s.tpl.rarity === rarityFilter;
           });
+
+    const curPity = pityByShard[selectedShard] || 0;
+    const curLimit = SHARD_PITY_LIMITS[selectedShard];
 
     return (
       <div
@@ -1421,7 +1580,7 @@ export default function App() {
               ← Меню
             </button>
             <span style={{ fontWeight: 900, fontSize: 12 }}>
-              ГЕРОИ ({roster.length}/66) • Пачка {teamIds.length}/4
+              РОСТЕР ({roster.length} открыто / 300 в базе) • Пачка {teamIds.length}/4
             </span>
           </div>
 
@@ -1475,7 +1634,7 @@ export default function App() {
           }}
         >
           <span>
-            {SHARD_INFO[selectedShard].desc} • Гарант Мифика: {mythicPity}/5
+            {SHARD_INFO[selectedShard].desc} • Гарант: <b>{curPity}/{curLimit}</b>
           </span>
           <div style={{ display: 'flex', gap: 4 }}>
             {(['ALL', 'RARE', 'EPIC', 'LEGENDARY', 'MYTHIC'] as const).map((rf) => (
@@ -1530,7 +1689,7 @@ export default function App() {
             const rarityInfo = RARITY_LABELS[stats.tpl.rarity];
             const prio: AutoPriority = h.autoPriority || 'SMART';
             const inTeam = teamIds.includes(h.instanceId);
-            const upCost = 350 + (h.level - 1) * 200;
+            const upCost = 220 + h.level * 95;
 
             return (
               <div
@@ -1546,12 +1705,18 @@ export default function App() {
                 }}
               >
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <Stickman miniModel={stats.tpl.model} miniColor={rarityInfo.color} />
+                  <Stickman
+                    miniModel={stats.tpl.model}
+                    miniColor={rarityInfo.color}
+                    miniRarity={stats.tpl.rarity}
+                  />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
                       <span style={{ fontWeight: 900, fontSize: 12, color: rarityInfo.color }}>
                         {stats.tpl.name}{' '}
-                        <span style={{ color: '#e2e8f0', fontSize: 10 }}>Ур.{h.level}</span>
+                        <span style={{ color: '#e2e8f0', fontSize: 10 }}>
+                          Ур.{h.level}/{MAX_HERO_LEVEL}
+                        </span>
                       </span>
                       <span
                         style={{
@@ -1566,7 +1731,9 @@ export default function App() {
                         {rarityInfo.label} {'★'.repeat(rarityInfo.stars)}
                       </span>
                     </div>
-                    <div style={{ fontSize: 9, color: '#94a3b8' }}>{stats.tpl.role}</div>
+                    <div style={{ fontSize: 9, color: '#94a3b8' }}>
+                      {stats.tpl.role} • {stats.tpl.auraLabel}
+                    </div>
                     <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 1 }}>
                       HP {stats.maxHp} • ATK {stats.atk} • DEF {stats.def} • SPD {stats.spd} • Пробой {stats.armorPen}%
                     </div>
@@ -1610,20 +1777,36 @@ export default function App() {
                     АВТО: {AUTO_PRIORITY_LABELS[prio]}
                   </button>
                   <button
-                    disabled={silver < upCost || h.level >= 15}
-                    onClick={() => upgradeHeroLevel(h.instanceId)}
+                    disabled={silver < upCost || h.level >= MAX_HERO_LEVEL}
+                    onClick={() => upgradeHeroLevel(h.instanceId, 1)}
                     style={{
                       background: '#0f172a',
-                      color: h.level >= 15 ? '#64748b' : '#4ade80',
+                      color: h.level >= MAX_HERO_LEVEL ? '#64748b' : '#4ade80',
                       border: '1px solid #334155',
                       borderRadius: 7,
                       padding: '4px 7px',
                       fontSize: 10,
                       fontWeight: 800,
-                      opacity: silver < upCost || h.level >= 15 ? 0.5 : 1
+                      opacity: silver < upCost || h.level >= MAX_HERO_LEVEL ? 0.5 : 1
                     }}
                   >
-                    {h.level >= 15 ? 'МАКС' : `+Ур (🪙 ${upCost})`}
+                    {h.level >= MAX_HERO_LEVEL ? 'МАКС' : `+Ур (🪙 ${upCost})`}
+                  </button>
+                  <button
+                    disabled={silver < upCost || h.level >= MAX_HERO_LEVEL}
+                    onClick={() => upgradeHeroLevel(h.instanceId, 5)}
+                    style={{
+                      background: '#0f172a',
+                      color: h.level >= MAX_HERO_LEVEL ? '#64748b' : '#fbbf24',
+                      border: '1px solid #334155',
+                      borderRadius: 7,
+                      padding: '4px 6px',
+                      fontSize: 9,
+                      fontWeight: 800,
+                      opacity: silver < upCost || h.level >= MAX_HERO_LEVEL ? 0.5 : 1
+                    }}
+                  >
+                    +5
                   </button>
                 </div>
               </div>
@@ -1797,6 +1980,7 @@ export default function App() {
                 isTargeted={false}
                 isAttacking={attackingUid === p.uid}
                 isHit={hitUids.has(p.uid)}
+                slashActive={attackingUid === p.uid}
                 onSelect={() => {}}
               />
               {p.shieldHp > 0 && !p.isDead && (
@@ -1860,6 +2044,7 @@ export default function App() {
                 isTargeted={targetEnemyUid === e.uid}
                 isAttacking={attackingUid === e.uid}
                 isHit={hitUids.has(e.uid)}
+                slashActive={attackingUid === e.uid}
                 onSelect={(uid) => setTargetEnemyUid(uid)}
               />
               {pops
