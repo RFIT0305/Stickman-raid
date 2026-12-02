@@ -7,6 +7,7 @@ interface Props {
   miniColor?: string;
   miniRarity?: Rarity;
   miniAffinity?: Affinity;
+  visualSeed?: number;
   isLeader?: boolean;
   isActive?: boolean;
   isTargeted?: boolean;
@@ -32,12 +33,282 @@ const AFF_GLYPH: Record<Affinity, { mark: string; col: string }> = {
   VOID: { mark: '❖', col: '#c084fc' }
 };
 
+function getUniquePaletteColor(seed: number, fallback: string, rarity?: Rarity): string {
+  if (rarity === 'MYTHIC') {
+    const mythicHues = [345, 355, 10, 22, 330, 340, 15, 28];
+    const h = mythicHues[Math.abs(seed) % mythicHues.length];
+    return `hsl(${h}, 92%, 62%)`;
+  }
+  const goldenAngle = 137.508;
+  const hue = Math.round((Math.abs(seed) * goldenAngle + 25) % 360);
+  const sat = 78 + (Math.abs(seed) % 18);
+  const light = 54 + (Math.abs(seed * 3) % 14);
+  return fallback && seed < 0 ? fallback : `hsl(${hue}, ${sat}%, ${light}%)`;
+}
+
+interface UniqueFigureProps {
+  seed: number;
+  color: string;
+  model: CharacterModel;
+  width: number;
+  height: number;
+  flipX?: boolean;
+  filter?: string;
+  hasShield?: boolean;
+  hasDefDown?: boolean;
+  hasStun?: boolean;
+  slashActive?: boolean;
+  isVulnerable?: boolean;
+}
+
+const UniqueStickFigure: React.FC<UniqueFigureProps> = ({
+  seed,
+  color,
+  model,
+  width,
+  height,
+  flipX = false,
+  filter = 'none',
+  hasShield = false,
+  hasDefDown = false,
+  hasStun = false,
+  slashActive = false,
+  isVulnerable = false
+}) => {
+  const s = Math.abs(seed);
+  const headStyle = s % 6; // 0: обычный, 1: рога, 2: корона, 3: капюшон, 4: нимб, 5: шлем-гребень
+  const weaponStyle = s % 7; // 0: меч, 1: коса, 2: молот, 3: копьё, 4: посох, 5: топор, 6: клинки
+  const backStyle = s % 5; // 0: нет, 1: плащ, 2: крылья, 3: шипы-аура, 4: сфера
+  const stanceShift = ((s % 5) - 2) * 2.2;
+  const armAngle = ((s % 7) - 3) * 3;
+  const accentCol = `hsl(${(s * 53 + 120) % 360}, 90%, 66%)`;
+
+  return (
+    <svg
+      viewBox="0 0 110 120"
+      style={{
+        width,
+        height,
+        overflow: 'visible',
+        transform: flipX ? 'scaleX(-1)' : 'none',
+        filter
+      }}
+    >
+      <ellipse
+        cx="52"
+        cy="68"
+        rx="32"
+        ry="36"
+        fill="none"
+        stroke={isVulnerable ? '#facc15' : color}
+        strokeWidth={isVulnerable ? '2' : '1.1'}
+        strokeDasharray="4 4"
+        opacity={isVulnerable ? '0.78' : '0.28'}
+      />
+
+      {backStyle === 1 && (
+        <polygon points="48,40 16,54 26,84 50,68" fill={color} opacity="0.26" />
+      )}
+      {backStyle === 2 && (
+        <path
+          d="M46 44 L14 26 L24 48 L12 58 L46 60"
+          fill={accentCol}
+          opacity="0.25"
+        />
+      )}
+      {backStyle === 3 && (
+        <polygon points="52,18 22,52 34,88 70,88 82,52" fill="none" stroke={accentCol} strokeWidth="1.4" opacity="0.45" />
+      )}
+      {backStyle === 4 && (
+        <circle cx="24" cy="42" r="8" fill={accentCol} opacity="0.3" />
+      )}
+
+      {hasShield && (
+        <ellipse
+          cx="52"
+          cy="64"
+          rx="37"
+          ry="44"
+          fill="rgba(251, 146, 60, 0.14)"
+          stroke="#fb923c"
+          strokeWidth="2"
+        />
+      )}
+
+      {hasDefDown && (
+        <path
+          d="M36 44 L48 54 L40 62 L52 72"
+          fill="none"
+          stroke="#ef4444"
+          strokeWidth="2"
+          strokeLinecap="round"
+          opacity="0.88"
+        />
+      )}
+
+      {hasStun && (
+        <text
+          x="52"
+          y="9"
+          textAnchor="middle"
+          fill="#facc15"
+          fontSize="11"
+          fontWeight="900"
+        >
+          ✦✦
+        </text>
+      )}
+
+      {slashActive && (
+        <path
+          d="M22 24 Q74 42 92 94"
+          fill="none"
+          stroke="#fde047"
+          strokeWidth="4.5"
+          strokeLinecap="round"
+          opacity="0.92"
+        />
+      )}
+
+      <circle cx="52" cy="27" r="10.5" fill="#090d16" stroke={color} strokeWidth="3.5" />
+
+      {headStyle === 1 && (
+        <path
+          d="M41 23 L32 10 L46 18 M63 23 L72 10 L58 18"
+          fill="none"
+          stroke={accentCol}
+          strokeWidth="2.8"
+          strokeLinecap="round"
+        />
+      )}
+      {headStyle === 2 && (
+        <path
+          d="M41 20 L46 10 L52 17 L58 10 L63 20"
+          fill="none"
+          stroke="#fde047"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+        />
+      )}
+      {headStyle === 3 && (
+        <path d="M39 29 Q52 9 65 29" fill="none" stroke={color} strokeWidth="3.2" />
+      )}
+      {headStyle === 4 && (
+        <ellipse cx="52" cy="10" rx="11" ry="3" fill="none" stroke="#fde047" strokeWidth="2" />
+      )}
+      {headStyle === 5 && (
+        <path d="M52 15 L52 6 M44 17 L60 17" stroke={accentCol} strokeWidth="2.8" strokeLinecap="round" />
+      )}
+
+      <circle cx="56" cy="26" r="2.2" fill="#fff" />
+
+      <line
+        x1="52"
+        y1="37.5"
+        x2="52"
+        y2="74"
+        stroke={color}
+        strokeWidth="4"
+        strokeLinecap="round"
+      />
+
+      <line
+        x1="52"
+        y1="74"
+        x2={37 + stanceShift}
+        y2="108"
+        stroke={color}
+        strokeWidth="4"
+        strokeLinecap="round"
+      />
+      <line
+        x1="52"
+        y1="74"
+        x2={66 - stanceShift}
+        y2="108"
+        stroke={color}
+        strokeWidth="4"
+        strokeLinecap="round"
+      />
+
+      <line
+        x1="52"
+        y1="48"
+        x2={74}
+        y2={52 + armAngle}
+        stroke={color}
+        strokeWidth="3.2"
+        strokeLinecap="round"
+      />
+
+      {weaponStyle === 0 && (
+        <g>
+          <line x1="68" y1="66" x2="96" y2="16" stroke="#f8fafc" strokeWidth="4.5" strokeLinecap="round" />
+          <line x1="62" y1="54" x2="78" y2="62" stroke="#fbbf24" strokeWidth="3.2" strokeLinecap="round" />
+        </g>
+      )}
+      {weaponStyle === 1 && (
+        <g>
+          <line x1="72" y1="16" x2="70" y2="108" stroke="#cbd5e1" strokeWidth="3" strokeLinecap="round" />
+          <path d="M72 16 Q96 14 101 35" fill="none" stroke={accentCol} strokeWidth="4" strokeLinecap="round" />
+        </g>
+      )}
+      {weaponStyle === 2 && (
+        <g>
+          <line x1="60" y1="74" x2="83" y2="26" stroke="#cbd5e1" strokeWidth="3.5" strokeLinecap="round" />
+          <rect
+            x="72"
+            y="14"
+            width="22"
+            height="14"
+            rx="3"
+            transform="rotate(-25 83 21)"
+            fill="#475569"
+            stroke="#f8fafc"
+            strokeWidth="2"
+          />
+        </g>
+      )}
+      {weaponStyle === 3 && (
+        <g>
+          <line x1="28" y1="92" x2="95" y2="22" stroke="#e2e8f0" strokeWidth="3" strokeLinecap="round" />
+          <polygon points="95,22 84,25 92,33" fill={accentCol} />
+        </g>
+      )}
+      {weaponStyle === 4 && (
+        <g>
+          <line x1="74" y1="15" x2="72" y2="108" stroke="#e2e8f0" strokeWidth="3" strokeLinecap="round" />
+          <circle cx="74" cy="15" r="6.5" fill={accentCol} stroke="#fff" strokeWidth="1.5" />
+        </g>
+      )}
+      {weaponStyle === 5 && (
+        <g>
+          <line x1="66" y1="76" x2="82" y2="22" stroke="#cbd5e1" strokeWidth="3.2" strokeLinecap="round" />
+          <path d="M80 20 Q98 20 94 38 Q84 34 80 28" fill={accentCol} stroke="#f8fafc" strokeWidth="1.5" />
+        </g>
+      )}
+      {weaponStyle === 6 && (
+        <g>
+          <polygon points="74,46 95,38 80,52" fill={accentCol} />
+          <line x1="52" y1="55" x2="34" y2="62" stroke={color} strokeWidth="3" strokeLinecap="round" />
+          <polygon points="34,62 15,58 28,68" fill={accentCol} />
+        </g>
+      )}
+
+      {model === 'BASTION' && s % 2 === 0 && (
+        <rect x="65" y="36" width="12" height="32" rx="4" fill="#1e293b" stroke="#fb923c" strokeWidth="2.2" />
+      )}
+    </svg>
+  );
+};
+
 export const Stickman: React.FC<Props> = ({
   unit,
   miniModel,
   miniColor,
   miniRarity,
   miniAffinity,
+  visualSeed = 0,
   isLeader = false,
   isActive = false,
   isTargeted = false,
@@ -47,7 +318,7 @@ export const Stickman: React.FC<Props> = ({
   onSelect
 }) => {
   if (miniModel) {
-    const color = miniColor || '#fbbf24';
+    const color = getUniquePaletteColor(visualSeed, miniColor || '#fbbf24', miniRarity);
     const isMythicMini = miniRarity === 'MYTHIC';
     const affInfo = miniAffinity ? AFF_GLYPH[miniAffinity] : null;
     return (
@@ -84,114 +355,13 @@ export const Stickman: React.FC<Props> = ({
             {affInfo.mark}
           </span>
         )}
-        <svg viewBox="0 0 110 120" style={{ width: 35, height: 37, overflow: 'visible' }}>
-          {miniModel === 'VALKYR' && (
-            <polygon points="48,42 20,54 32,78 50,66" fill={color} opacity="0.28" />
-          )}
-          {miniModel === 'KELVIN' && (
-            <polygon points="48,40 24,52 28,84 50,70" fill={color} opacity="0.24" />
-          )}
-          <circle cx="52" cy="27" r="10.5" fill="#090d16" stroke={color} strokeWidth="3.5" />
-          {miniModel === 'BORG' && (
-            <path
-              d="M41 23 L33 11 L46 18 M63 23 L71 11 L58 18"
-              fill="none"
-              stroke="#e2e8f0"
-              strokeWidth="3"
-              strokeLinecap="round"
-            />
-          )}
-          {miniModel === 'VALKYR' && (
-            <path
-              d="M42 20 L52 9 L62 20"
-              fill="none"
-              stroke="#fde047"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-            />
-          )}
-          {miniModel === 'VEX' && (
-            <path d="M40 28 Q52 10 64 28" fill="none" stroke={color} strokeWidth="3" />
-          )}
-          {miniModel === 'SERAPH' && (
-            <ellipse cx="52" cy="11" rx="11" ry="3" fill="none" stroke="#fde047" strokeWidth="2" />
-          )}
-          {miniModel === 'MORT' && (
-            <path d="M41 24 L52 13 L63 24" fill="none" stroke="#cbd5e1" strokeWidth="2.5" />
-          )}
-          <circle cx="56" cy="26" r="2.2" fill="#fff" />
-          <line x1="52" y1="37.5" x2="52" y2="74" stroke={color} strokeWidth="4" strokeLinecap="round" />
-          <line x1="52" y1="74" x2="36" y2="108" stroke={color} strokeWidth="4" strokeLinecap="round" />
-          <line x1="52" y1="74" x2="66" y2="108" stroke={color} strokeWidth="4" strokeLinecap="round" />
-
-          {miniModel === 'VALKYR' && (
-            <g>
-              <line x1="52" y1="48" x2="74" y2="54" stroke={color} strokeWidth="3.2" strokeLinecap="round" />
-              <line x1="28" y1="92" x2="94" y2="24" stroke="#e2e8f0" strokeWidth="3" strokeLinecap="round" />
-              <polygon points="94,24 84,26 92,34" fill="#38bdf8" />
-            </g>
-          )}
-          {miniModel === 'BORG' && (
-            <g>
-              <line x1="52" y1="48" x2="72" y2="54" stroke={color} strokeWidth="3.5" strokeLinecap="round" />
-              <line x1="58" y1="74" x2="82" y2="26" stroke="#cbd5e1" strokeWidth="3.5" strokeLinecap="round" />
-              <rect
-                x="72"
-                y="14"
-                width="22"
-                height="14"
-                rx="3"
-                transform="rotate(-25 83 21)"
-                fill="#94a3b8"
-                stroke="#f8fafc"
-                strokeWidth="2"
-              />
-            </g>
-          )}
-          {miniModel === 'VEX' && (
-            <g>
-              <line x1="52" y1="48" x2="72" y2="44" stroke={color} strokeWidth="3.2" strokeLinecap="round" />
-              <polygon points="72,44 92,36 78,49" fill="#a3e635" />
-              <line x1="52" y1="55" x2="34" y2="62" stroke={color} strokeWidth="3.2" strokeLinecap="round" />
-              <polygon points="34,62 16,58 28,68" fill="#a3e635" />
-            </g>
-          )}
-          {miniModel === 'KELVIN' && (
-            <g>
-              <line x1="52" y1="48" x2="74" y2="52" stroke={color} strokeWidth="3.5" strokeLinecap="round" />
-              <line x1="68" y1="64" x2="96" y2="14" stroke="#f8fafc" strokeWidth="5.5" strokeLinecap="round" />
-              <line x1="62" y1="53" x2="78" y2="61" stroke="#fbbf24" strokeWidth="3.5" strokeLinecap="round" />
-            </g>
-          )}
-          {miniModel === 'SERAPH' && (
-            <g>
-              <line x1="52" y1="48" x2="72" y2="50" stroke={color} strokeWidth="3.2" strokeLinecap="round" />
-              <line x1="74" y1="14" x2="72" y2="108" stroke="#e2e8f0" strokeWidth="3" strokeLinecap="round" />
-              <circle cx="74" cy="14" r="6.5" fill="#38bdf8" stroke="#fff" strokeWidth="1.5" />
-            </g>
-          )}
-          {miniModel === 'MORT' && (
-            <g>
-              <line x1="52" y1="48" x2="72" y2="52" stroke={color} strokeWidth="3.2" strokeLinecap="round" />
-              <line x1="72" y1="16" x2="70" y2="108" stroke="#94a3b8" strokeWidth="3" strokeLinecap="round" />
-              <path d="M72 16 Q95 14 100 34" fill="none" stroke="#f8fafc" strokeWidth="4" strokeLinecap="round" />
-            </g>
-          )}
-          {miniModel === 'NIX' && (
-            <g>
-              <line x1="52" y1="48" x2="70" y2="45" stroke={color} strokeWidth="3.2" strokeLinecap="round" />
-              <line x1="70" y1="45" x2="86" y2="40" stroke="#84cc16" strokeWidth="3.5" strokeLinecap="round" />
-              <circle cx="34" cy="56" r="5" fill="#65a30d" stroke="#d9f99d" strokeWidth="1.5" />
-            </g>
-          )}
-          {miniModel === 'BASTION' && (
-            <g>
-              <rect x="64" y="34" width="14" height="36" rx="4" fill="#1e293b" stroke="#fb923c" strokeWidth="2.5" />
-              <line x1="52" y1="50" x2="34" y2="42" stroke={color} strokeWidth="3.5" strokeLinecap="round" />
-              <circle cx="30" cy="39" r="5.5" fill="#cbd5e1" />
-            </g>
-          )}
-        </svg>
+        <UniqueStickFigure
+          seed={visualSeed}
+          color={color}
+          model={miniModel}
+          width={35}
+          height={37}
+        />
       </div>
     );
   }
@@ -205,6 +375,14 @@ export const Stickman: React.FC<Props> = ({
   const poisonCount = unit.effects.filter((e) => e.type === 'POISON').length;
   const isVulnerable = Boolean(unit.isBoss && unit.vulnerableTurns && unit.vulnerableTurns > 0);
   const affGlyph = AFF_GLYPH[unit.affinity];
+  const resolvedColor =
+    unit.team === 'PLAYER'
+      ? getUniquePaletteColor(
+          unit.visualSeed ?? 0,
+          unit.color,
+          unit.isMythic ? 'MYTHIC' : undefined
+        )
+      : unit.color;
 
   if (unit.isDead) {
     return (
@@ -426,240 +604,37 @@ export const Stickman: React.FC<Props> = ({
         ))}
       </div>
 
-      <svg
-        viewBox="0 0 110 120"
-        style={{
-          width: 62,
-          height: 64,
-          overflow: 'visible',
-          transform: isEnemy ? 'scaleX(-1)' : 'none',
-          filter: isHit
+      <UniqueStickFigure
+        seed={unit.visualSeed ?? 0}
+        color={resolvedColor}
+        model={unit.model}
+        width={62}
+        height={64}
+        flipX={isEnemy}
+        hasShield={hasShield}
+        hasDefDown={hasDefDown}
+        hasStun={hasStun}
+        slashActive={slashActive}
+        isVulnerable={isVulnerable}
+        filter={
+          isHit
             ? 'brightness(1.8)'
             : hasDefDown
             ? 'drop-shadow(0 0 6px rgba(239,68,68,0.9))'
             : poisonCount > 0
             ? 'drop-shadow(0 0 5px rgba(132,204,22,0.8))'
             : 'none'
-        }}
-      >
-        <ellipse
-          cx="52"
-          cy="68"
-          rx="32"
-          ry="36"
-          fill="none"
-          stroke={isVulnerable ? '#facc15' : unit.color}
-          strokeWidth={isVulnerable ? '2' : '1.2'}
-          strokeDasharray="4 4"
-          opacity={isVulnerable ? '0.75' : '0.32'}
-        />
-
-        {hasShield && (
-          <ellipse
-            cx="52"
-            cy="64"
-            rx="37"
-            ry="44"
-            fill="rgba(251, 146, 60, 0.14)"
-            stroke="#fb923c"
-            strokeWidth="2"
-          />
-        )}
-
-        {hasDefDown && (
-          <path
-            d="M36 44 L48 54 L40 62 L52 72"
-            fill="none"
-            stroke="#ef4444"
-            strokeWidth="2"
-            strokeLinecap="round"
-            opacity="0.85"
-          />
-        )}
-
-        {hasStun && (
-          <text
-            x="52"
-            y="10"
-            textAnchor="middle"
-            fill="#facc15"
-            fontSize="11"
-            fontWeight="900"
-          >
-            ✦✦
-          </text>
-        )}
-
-        {slashActive && (
-          <path
-            d="M22 24 Q74 42 92 94"
-            fill="none"
-            stroke="#fde047"
-            strokeWidth="4.5"
-            strokeLinecap="round"
-            opacity="0.92"
-          />
-        )}
-
-        {unit.model === 'VALKYR' && (
-          <polygon points="48,42 20,54 32,78 50,66" fill={unit.color} opacity="0.28" />
-        )}
-        {unit.model === 'KELVIN' && (
-          <polygon points="48,40 24,52 28,84 50,70" fill={unit.color} opacity="0.24" />
-        )}
-
-        <circle
-          cx="52"
-          cy="27"
-          r="10.5"
-          fill="#090d16"
-          stroke={unit.color}
-          strokeWidth="3.5"
-        />
-
-        {unit.model === 'BORG' && (
-          <path
-            d="M41 23 L33 11 L46 18 M63 23 L71 11 L58 18"
-            fill="none"
-            stroke="#e2e8f0"
-            strokeWidth="3"
-            strokeLinecap="round"
-          />
-        )}
-        {unit.model === 'VALKYR' && (
-          <path
-            d="M42 20 L52 9 L62 20"
-            fill="none"
-            stroke="#fde047"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-          />
-        )}
-        {unit.model === 'VEX' && (
-          <path d="M40 28 Q52 10 64 28" fill="none" stroke={unit.color} strokeWidth="3" />
-        )}
-        {unit.model === 'SERAPH' && (
-          <ellipse cx="52" cy="11" rx="11" ry="3" fill="none" stroke="#fde047" strokeWidth="2" />
-        )}
-        {unit.model === 'MORT' && (
-          <path d="M41 24 L52 13 L63 24" fill="none" stroke="#cbd5e1" strokeWidth="2.5" />
-        )}
-
-        <circle cx="56" cy="26" r="2.2" fill="#fff" />
-
-        <line
-          x1="52"
-          y1="37.5"
-          x2="52"
-          y2="74"
-          stroke={unit.color}
-          strokeWidth="4"
-          strokeLinecap="round"
-        />
-
-        <line
-          x1="52"
-          y1="74"
-          x2={unit.model === 'BORG' || unit.model === 'BASTION' ? 33 : 38}
-          y2="108"
-          stroke={unit.color}
-          strokeWidth="4"
-          strokeLinecap="round"
-        />
-        <line
-          x1="52"
-          y1="74"
-          x2={unit.model === 'BORG' || unit.model === 'BASTION' ? 68 : 65}
-          y2="108"
-          stroke={unit.color}
-          strokeWidth="4"
-          strokeLinecap="round"
-        />
-
-        {unit.model === 'VALKYR' && (
-          <g>
-            <line x1="52" y1="48" x2="74" y2="54" stroke={unit.color} strokeWidth="3.2" strokeLinecap="round" />
-            <line x1="28" y1="92" x2="94" y2="24" stroke="#e2e8f0" strokeWidth="3" strokeLinecap="round" />
-            <polygon points="94,24 84,26 92,34" fill="#38bdf8" />
-          </g>
-        )}
-
-        {unit.model === 'BORG' && (
-          <g>
-            <line x1="52" y1="48" x2="72" y2="54" stroke={unit.color} strokeWidth="3.5" strokeLinecap="round" />
-            <line x1="58" y1="74" x2="82" y2="26" stroke="#cbd5e1" strokeWidth="3.5" strokeLinecap="round" />
-            <rect
-              x="72"
-              y="14"
-              width="22"
-              height="14"
-              rx="3"
-              transform="rotate(-25 83 21)"
-              fill="#94a3b8"
-              stroke="#f8fafc"
-              strokeWidth="2"
-            />
-          </g>
-        )}
-
-        {unit.model === 'VEX' && (
-          <g>
-            <line x1="52" y1="48" x2="72" y2="44" stroke={unit.color} strokeWidth="3.2" strokeLinecap="round" />
-            <polygon points="72,44 92,36 78,49" fill="#a3e635" />
-            <line x1="52" y1="55" x2="34" y2="62" stroke={unit.color} strokeWidth="3.2" strokeLinecap="round" />
-            <polygon points="34,62 16,58 28,68" fill="#a3e635" />
-          </g>
-        )}
-
-        {unit.model === 'KELVIN' && (
-          <g>
-            <line x1="52" y1="48" x2="74" y2="52" stroke={unit.color} strokeWidth="3.5" strokeLinecap="round" />
-            <line x1="68" y1="64" x2="96" y2="14" stroke="#f8fafc" strokeWidth="5.5" strokeLinecap="round" />
-            <line x1="62" y1="53" x2="78" y2="61" stroke="#fbbf24" strokeWidth="3.5" strokeLinecap="round" />
-          </g>
-        )}
-
-        {unit.model === 'SERAPH' && (
-          <g>
-            <line x1="52" y1="48" x2="72" y2="50" stroke={unit.color} strokeWidth="3.2" strokeLinecap="round" />
-            <line x1="74" y1="14" x2="72" y2="108" stroke="#e2e8f0" strokeWidth="3" strokeLinecap="round" />
-            <circle cx="74" cy="14" r="6.5" fill="#38bdf8" stroke="#fff" strokeWidth="1.5" />
-          </g>
-        )}
-
-        {unit.model === 'MORT' && (
-          <g>
-            <line x1="52" y1="48" x2="72" y2="52" stroke={unit.color} strokeWidth="3.2" strokeLinecap="round" />
-            <line x1="72" y1="16" x2="70" y2="108" stroke="#94a3b8" strokeWidth="3" strokeLinecap="round" />
-            <path d="M72 16 Q95 14 100 34" fill="none" stroke="#f8fafc" strokeWidth="4" strokeLinecap="round" />
-          </g>
-        )}
-
-        {unit.model === 'NIX' && (
-          <g>
-            <line x1="52" y1="48" x2="70" y2="45" stroke={unit.color} strokeWidth="3.2" strokeLinecap="round" />
-            <line x1="70" y1="45" x2="86" y2="40" stroke="#84cc16" strokeWidth="3.5" strokeLinecap="round" />
-            <circle cx="34" cy="56" r="5" fill="#65a30d" stroke="#d9f99d" strokeWidth="1.5" />
-          </g>
-        )}
-
-        {unit.model === 'BASTION' && (
-          <g>
-            <rect x="64" y="34" width="14" height="36" rx="4" fill="#1e293b" stroke="#fb923c" strokeWidth="2.5" />
-            <line x1="52" y1="50" x2="34" y2="42" stroke={unit.color} strokeWidth="3.5" strokeLinecap="round" />
-            <circle cx="30" cy="39" r="5.5" fill="#cbd5e1" />
-          </g>
-        )}
-      </svg>
+        }
+      />
 
       <div
         style={{
           width: 48,
           height: 5,
           borderRadius: '50%',
-          background: isActive ? 'rgba(251, 191, 36, 0.8)' : `${unit.color}44`,
-          border: `1px solid ${unit.color}66`,
-          boxShadow: isActive ? '0 0 8px #fbbf24' : `0 0 6px ${unit.color}55`
+          background: isActive ? 'rgba(251, 191, 36, 0.8)' : `${resolvedColor}44`,
+          border: `1px solid ${resolvedColor}66`,
+          boxShadow: isActive ? '0 0 8px #fbbf24' : `0 0 6px ${resolvedColor}55`
         }}
       />
     </div>
