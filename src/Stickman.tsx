@@ -28,9 +28,9 @@ export const Stickman: React.FC<Props> = ({
 
   if (unit.isDead) {
     return (
-      <div style={{ width: 92, height: 126, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', opacity: 0.25 }}>
+      <div style={{ width: 88, height: 104, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', opacity: 0.25 }}>
         <span style={{ fontSize: 10, fontWeight: 800, color: '#64748b' }}>ПАЛ</span>
-        <div style={{ width: 44, height: 4, background: '#334155', borderRadius: 4, marginTop: 4 }} />
+        <div style={{ width: 40, height: 3, background: '#334155', borderRadius: 4, marginTop: 4 }} />
       </div>
     );
   }
@@ -43,8 +43,8 @@ export const Stickman: React.FC<Props> = ({
       onClick={() => isEnemy && onSelect(unit.uid)}
       style={{
         position: 'relative',
-        width: 92,
-        height: 126,
+        width: 88,
+        height: 104,
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
@@ -52,23 +52,22 @@ export const Stickman: React.FC<Props> = ({
         cursor: isEnemy ? 'pointer' : 'default',
         transition: 'transform 0.2s ease',
         transform: isAttacking
-          ? `translateX(${isEnemy ? -36 : 36}px) scale(1.12)`
+          ? `translateX(${isEnemy ? -32 : 32}px) scale(1.1)`
           : 'translateX(0) scale(1)',
         zIndex: isAttacking ? 20 : 5
       }}
     >
-      {/* Индикатор активного хода или выбранной цели */}
       {isActive && (
         <div style={{
           position: 'absolute',
-          top: -8,
+          top: -6,
           background: '#fbbf24',
           color: '#090d16',
-          fontSize: 9,
+          fontSize: 8,
           fontWeight: 900,
-          padding: '1px 6px',
+          padding: '1px 5px',
           borderRadius: 99,
-          boxShadow: '0 0 10px #fbbf24'
+          boxShadow: '0 0 8px #fbbf24'
         }}>
           ХОД
         </div>
@@ -76,31 +75,29 @@ export const Stickman: React.FC<Props> = ({
       {isTargeted && !isActive && (
         <div style={{
           position: 'absolute',
-          top: -6,
-          width: 12,
-          height: 12,
+          top: -4,
+          width: 10,
+          height: 10,
           border: '2px solid #ef4444',
           transform: 'rotate(45deg)'
         }} />
       )}
 
-      {/* Плашка имени, HP и полоски хода */}
       <div style={{
-        width: 78,
-        background: 'rgba(15, 23, 42, 0.9)',
+        width: 74,
+        background: 'rgba(15, 23, 42, 0.92)',
         border: isTargeted ? '1px solid #ef4444' : '1px solid #334155',
         borderRadius: 6,
-        padding: '3px 5px',
+        padding: '2px 5px',
         marginBottom: 2
       }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 9, fontWeight: 800, marginBottom: 2 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 9, fontWeight: 800, marginBottom: 1 }}>
           <span style={{ color: '#f8fafc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {unit.name}
           </span>
-          <span style={{ width: 7, height: 7, borderRadius: '50%', background: unit.color }} />
+          <span style={{ width: 6, height: 6, borderRadius: '50%', background: unit.color }} />
         </div>
-        {/* Полоска HP */}
-        <div style={{ width: '100%', height: 5, background: '#1e293b', borderRadius: 3, overflow: 'hidden' }}>
+        <div style={{ width: '100%', height: 4, background: '#1e293b', borderRadius: 3, overflow: 'hidden' }}>
           <div style={{
             width: `${hpPct}%`,
             height: '100%',
@@ -108,8 +105,7 @@ export const Stickman: React.FC<Props> = ({
             transition: 'width 0.25s ease'
           }} />
         </div>
-        {/* Полоска хода */}
-        <div style={{ width: '100%', height: 3, background: '#1e293b', borderRadius: 2, overflow: 'hidden', marginTop: 2 }}>
+        <div style={{ width: '100%', height: 2.5, background: '#1e293b', borderRadius: 2, overflow: 'hidden', marginTop: 1.5 }}>
           <div style={{
             width: `${tmPct}%`,
             height: '100%',
@@ -118,8 +114,7 @@ export const Stickman: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Баффы и дебаффы */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 2, minHeight: 13, marginBottom: 1 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 2, minHeight: 11, marginBottom: 1 }}>
         {unit.effects.map((eff, i) => (
           <span
             key={i}
@@ -137,12 +132,11 @@ export const Stickman: React.FC<Props> = ({
         ))}
       </div>
 
-      {/* Стикмен */}
       <svg
         viewBox="0 0 100 120"
         style={{
-          width: 68,
-          height: 76,
+          width: 58,
+          height: 62,
           overflow: 'visible',
           transform: isEnemy ? 'scaleX(-1)' : 'none'
         }}
@@ -187,11 +181,11 @@ export const Stickman: React.FC<Props> = ({
       </svg>
 
       <div style={{
-        width: 50,
-        height: 5,
+        width: 44,
+        height: 4,
         borderRadius: '50%',
         background: isActive ? 'rgba(251, 191, 36, 0.7)' : 'rgba(0,0,0,0.6)',
-        boxShadow: isActive ? '0 0 10px #fbbf24' : 'none'
+        boxShadow: isActive ? '0 0 8px #fbbf24' : 'none'
       }} />
     </div>
   );
