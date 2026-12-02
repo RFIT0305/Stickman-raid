@@ -1,24 +1,540 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  BattleUnit,
+  calculateDamage,
+  checkDebuffLanded,
+  createTeams,
+  getEffectiveSpeed,
+  Skill
+} from './battleData';
+import { Stickman } from './Stickman';
+
+interface PopText {
+  id: string;
+  targetUid: string;
+  text: string;
+  color: string;
+}
 
 export default function App() {
+  const [units, setUnits] = useState<BattleUnit[]>(() => createTeams());
+  const [activeUid, setActiveUid] = useState<string | null>(null);
+  const [attackingUid, setAttackingUid] = useState<string | null>(null);
+  const [targetEnemyUid, setTargetEnemyUid] = useState<string>('e1');
+  const [isAuto, setIsAuto] = useState<boolean>(false);
+  const [speedMult, setSpeedMult] = useState<1 | 2 | 4>(1);
+  const [pops, setPops] = useState<PopText[]>([]);
+  const [log, setLog] = useState<string>('Бой начался!');
+  const [winner, setWinner] = useState<'PLAYER' | 'ENEMY' | null>(null);
+
+  const unitsRef = useRef(units);
+  unitsRef.current = units;
+  const busyRef = useRef(false);
+
+  const addPop = (targetUid: string, text: string, color: string) => {
+    const id = Math.random().toString(36).slice(2);
+    setPops((prev) => [...prev, { id, targetUid, text, color }]);
+    setTimeout(() => {
+      setPops((prev) => prev.filter((p) => p.id !== id));
+    }, 850);
+  };
+
+  const restartBattle = () => {
+    busyRef.current = false;
+    setActiveUid(null);
+    setAttackingUid(null);
+    setTargetEnemyUid('e1');
+    setWinner(null);
+    setLog('Новый бой начался!');
+    setUnits(createTeams());
+  };
+
+  // Автопереключение цели, если враг погиб
+  useEffect(() => {
+    const cur = units.find((u) => u.uid === targetEnemyUid);
+    if (!cur || cur.isDead) {
+      const next = units.find((u) => u.team === 'ENEMY' && !u.isDead);
+      if (next) setTargetEnemyUid(next.uid);
+    }
+  }, [units, targetEnemyUid]);
+
+  // Тики шкалы хода (Turn Meter)
+  useEffect(() => {
+    if (activeUid || winner || busyRef.current) return;
+
+    const timer = setInterval(() => {
+      setUnits((prev) => {
+        const alive = prev.filter((u) => !u.isDead);
+        if (!alive.some((u) => u.team === 'PLAYER')) {
+          setWinner('ENEMY');
+          return prev;
+        }
+        if (!alive.some((u) => u.team === 'ENEMY')) {
+          setWinner('PLAYER');
+          return prev;
+        }
+
+        const ready = alive
+          .filter((u) => u.turnMeter >= 100)
+          .sort((a, b) => b.turnMeter - a.turnMeter);
+
+        if (ready.length > 0) {
+          const next = ready[0];
+          setTimeout(() => beginTurn(next.uid), 10);
+          return prev;
+        }
+
+        return prev.map((u) =>
+          u.isDead ? u : { ...u, turnMeter: u.turnMeter + getEffectiveSpeed(u) * 0.035 }
+        );
+      });
+    }, Math.max(16, 42 / speedMult));
+
+    return () => clearInterval(timer);
+  }, [activeUid, winner, speedMult]);
+
+  const beginTurn = (uid: string) => {
+    if (busyRef.current) return;
+    let stunned = false;
+    let diedPoison = false;
+
+    setUnits((prev) =>
+      prev.map((u) => {
+        if (u.uid !== uid) return u;
+        let hp = u.currentHp;
+        const poisons = u.effects.filter((e) => e.type === 'POISON').length;
+        if (poisons > 0) {
+          const dmg = Math.round(u.maxHp * 0.05 * poisons);
+          hp = Math.max(0, hp - dmg);
+          addPop(u.uid, `-${dmg} ЯД`, '#84cc16');
+        }
+        if (hp <= 0) {
+          diedPoison = true;
+          return { ...u, currentHp: 0, isDead: true, turnMeter: 0, effects: [] };
+        }
+        if (u.effects.some((e) => e.type === 'STUN')) {
+          stunned = true;
+          addPop(u.uid, 'СТАН!', '#f59e0b');
+        }
+        return {
+          ...u,
+          currentHp: hp,
+          effects: u.effects.map((e) => ({ ...e, turns: e.turns - 1 })).filter((e) => e.turns > 0),
+          skills: u.skills.map((s) => ({ ...s, currentCooldown: Math.max(0, s.currentCooldown - 1) }))
+        };
+      })
+    );
+
+    setTimeout(() => {
+      if (diedPoison) {
+        setLog('Боец погиб от яда!');
+        setActiveUid(null);
+        return;
+      }
+      if (stunned) {
+        setLog('Пропуск хода (Оглушение)');
+        finishTurn(uid);
+        return;
+      }
+      setActiveUid(uid);
+      const actor = unitsRef.current.find((u) => u.uid === uid);
+      if (!actor) return;
+      setLog(`Ходит: ${actor.name} (${actor.role})`);
+
+      if (actor.team === 'ENEMY' || isAuto) {
+        setTimeout(() => {
+          const avail = [...actor.skills]
+            .filter((s) => s.currentCooldown === 0)
+            .sort((a, b) => b.cooldown - a.cooldown);
+          castSkill(actor, avail[0] || actor.skills[0]);
+        }, Math.max(160, 420 / speedMult));
+      }
+    }, Math.max(100, 220 / speedMult));
+  };
+
+  const finishTurn = (uid: string) => {
+    setUnits((prev) => prev.map((u) => (u.uid === uid ? { ...u, turnMeter: 0 } : u)));
+    setActiveUid(null);
+    busyRef.current = false;
+  };
+
+  const castSkill = (caster: BattleUnit, skill: Skill) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setAttackingUid(caster.uid);
+    setLog(`${caster.name}: «${skill.name}»`);
+
+    setTimeout(() => {
+      setUnits((prev) => {
+        const allies = prev.filter((u) => u.team === caster.team && !u.isDead);
+        const enemies = prev.filter((u) => u.team !== caster.team && !u.isDead);
+
+        let targets: BattleUnit[] = [];
+        if (skill.targetType === 'ALL_ALLIES') targets = allies;
+        else if (skill.targetType === 'ALL_ENEMIES') targets = enemies;
+        else {
+          if (caster.team === 'PLAYER') {
+            const chosen = enemies.find((e) => e.uid === targetEnemyUid) || enemies[0];
+            if (chosen) targets = [chosen];
+          } else {
+            const weakest = [...enemies].sort((a, b) => a.currentHp - b.currentHp)[0];
+            if (weakest) targets = [weakest];
+          }
+        }
+        const targetIds = new Set(targets.map((t) => t.uid));
+
+        return prev.map((u) => {
+          let next =
+            u.uid === caster.uid
+              ? {
+                  ...u,
+                  skills: u.skills.map((s) =>
+                    s.id === skill.id ? { ...s, currentCooldown: skill.cooldown } : s
+                  )
+                }
+              : u;
+
+          if (!targetIds.has(next.uid)) return next;
+
+          if (skill.targetType === 'ALL_ALLIES') {
+            if (skill.tmChange) {
+              next = { ...next, turnMeter: Math.min(120, next.turnMeter + skill.tmChange) };
+              addPop(next.uid, `+${skill.tmChange}% ХОД`, '#38bdf8');
+            }
+            if (skill.healPercent) {
+              const heal = Math.round(next.maxHp * (skill.healPercent / 100));
+              next = { ...next, currentHp: Math.min(next.maxHp, next.currentHp + heal) };
+              addPop(next.uid, `+${heal}`, '#4ade80');
+            }
+            if (skill.applyEffect) {
+              next = {
+                ...next,
+                effects: [
+                  ...next.effects.filter((e) => e.type !== skill.applyEffect!.type),
+                  { type: skill.applyEffect.type, turns: skill.applyEffect.turns, isDebuff: false }
+                ]
+              };
+            }
+            return next;
+          }
+
+          const hits = skill.hits || 1;
+          let totalDmg = 0;
+          let crit = false;
+          let weak = false;
+
+          for (let i = 0; i < hits; i++) {
+            const res = calculateDamage(caster, next, skill.multiplier);
+            totalDmg += res.damage;
+            if (res.isCrit) crit = true;
+            if (res.isWeak) weak = true;
+
+            if (skill.applyEffect && skill.applyEffect.isDebuff) {
+              if (checkDebuffLanded(caster.acc, next.res, skill.applyEffect.chance)) {
+                const stack = skill.applyEffect.type === 'POISON';
+                const baseEff = stack
+                  ? next.effects
+                  : next.effects.filter((e) => e.type !== skill.applyEffect!.type);
+                next = {
+                  ...next,
+                  effects: [
+                    ...baseEff,
+                    { type: skill.applyEffect.type, turns: skill.applyEffect.turns, isDebuff: true }
+                  ]
+                };
+              } else {
+                addPop(next.uid, 'СОПР.', '#94a3b8');
+              }
+            }
+          }
+
+          if (skill.tmChange && skill.tmChange < 0) {
+            next = { ...next, turnMeter: Math.max(0, next.turnMeter + skill.tmChange) };
+          }
+
+          const newHp = Math.max(0, next.currentHp - totalDmg);
+          addPop(
+            next.uid,
+            crit ? `КРИТ -${totalDmg}` : weak ? `СЛАБ -${totalDmg}` : `-${totalDmg}`,
+            crit ? '#facc15' : weak ? '#94a3b8' : '#f87171'
+          );
+
+          return {
+            ...next,
+            currentHp: newHp,
+            isDead: newHp <= 0,
+            effects: newHp <= 0 ? [] : next.effects
+          };
+        });
+      });
+
+      setTimeout(() => {
+        setAttackingUid(null);
+        finishTurn(caster.uid);
+      }, Math.max(200, 420 / speedMult));
+    }, Math.max(160, 320 / speedMult));
+  };
+
+  const activeUnit = units.find((u) => u.uid === activeUid);
+  const manualTurn = activeUnit && activeUnit.team === 'PLAYER' && !isAuto;
+  const players = units.filter((u) => u.team === 'PLAYER');
+  const enemies = units.filter((u) => u.team === 'ENEMY');
+
   return (
-    <div
-      style={{
-        width: '100vw',
-        height: '100vh',
+    <div style={{
+      width: '100vw',
+      height: '100vh',
+      background: 'linear-gradient(180deg, #0f172a 0%, #090d16 100%)',
+      display: 'flex',
+      flexDirection: 'column',
+      justifyContent: 'space-between',
+      padding: '8px 14px',
+      boxSizing: 'border-box',
+      fontFamily: 'system-ui, sans-serif',
+      userSelect: 'none'
+    }}>
+      {/* Верхняя панель */}
+      <div style={{
         display: 'flex',
-        flexDirection: 'column',
+        justifyContent: 'space-between',
         alignItems: 'center',
-        justifyContent: 'center',
-        background: 'radial-gradient(circle, #1e293b 0%, #090d16 100%)',
-        fontFamily: 'system-ui, sans-serif'
-      }}
-    >
-      <div style={{ fontSize: 28, fontWeight: 900, color: '#fbbf24', letterSpacing: 2 }}>
-        STICKMAN RAID
+        background: 'rgba(15, 23, 42, 0.85)',
+        border: '1px solid #1e293b',
+        borderRadius: 10,
+        padding: '6px 12px'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ color: '#fbbf24', fontWeight: 900, fontSize: 14 }}>STICKMAN RAID</span>
+          <span style={{ color: '#94a3b8', fontSize: 12 }}>{log}</span>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            onClick={() => setIsAuto(!isAuto)}
+            style={{
+              background: isAuto ? '#fbbf24' : '#1e293b',
+              color: isAuto ? '#090d16' : '#e2e8f0',
+              border: '1px solid #334155',
+              borderRadius: 8,
+              padding: '5px 12px',
+              fontWeight: 900,
+              fontSize: 12
+            }}
+          >
+            АВТО
+          </button>
+          <button
+            onClick={() => setSpeedMult((s) => (s === 1 ? 2 : s === 2 ? 4 : 1))}
+            style={{
+              background: '#1e293b',
+              color: '#38bdf8',
+              border: '1px solid #334155',
+              borderRadius: 8,
+              padding: '5px 12px',
+              fontWeight: 900,
+              fontSize: 12
+            }}
+          >
+            x{speedMult}
+          </button>
+          <button
+            onClick={restartBattle}
+            style={{
+              background: '#1e293b',
+              color: '#e2e8f0',
+              border: '1px solid #334155',
+              borderRadius: 8,
+              padding: '5px 10px',
+              fontWeight: 800,
+              fontSize: 12
+            }}
+          >
+            ↻
+          </button>
+        </div>
       </div>
-      <div style={{ fontSize: 13, color: '#94a3b8', marginTop: 8 }}>
-        Каркас готов — проверяем сборку APK
+
+      {/* Арена боя */}
+      <div style={{
+        position: 'relative',
+        flex: 1,
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        padding: '0 28px',
+        margin: '6px 0',
+        borderRadius: 14,
+        border: '1px solid #1e293b',
+        background: 'radial-gradient(circle, rgba(30,41,59,0.5) 0%, rgba(9,13,22,1) 100%)'
+      }}>
+        {/* Игрок */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '4px 16px' }}>
+          {players.map((p) => (
+            <div key={p.uid} style={{ position: 'relative' }}>
+              <Stickman
+                unit={p}
+                isActive={activeUid === p.uid}
+                isTargeted={false}
+                isAttacking={attackingUid === p.uid}
+                onSelect={() => {}}
+              />
+              {pops.filter((x) => x.targetUid === p.uid).map((x) => (
+                <div key={x.id} style={{
+                  position: 'absolute',
+                  top: 6,
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  color: x.color,
+                  fontWeight: 900,
+                  fontSize: 12,
+                  whiteSpace: 'nowrap',
+                  textShadow: '0 2px 4px #000',
+                  pointerEvents: 'none'
+                }}>
+                  {x.text}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+
+        <div style={{ color: '#334155', fontWeight: 900, fontSize: 18 }}>VS</div>
+
+        {/* Враги */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '4px 16px' }}>
+          {enemies.map((e) => (
+            <div key={e.uid} style={{ position: 'relative' }}>
+              <Stickman
+                unit={e}
+                isActive={activeUid === e.uid}
+                isTargeted={targetEnemyUid === e.uid}
+                isAttacking={attackingUid === e.uid}
+                onSelect={(uid) => setTargetEnemyUid(uid)}
+              />
+              {pops.filter((x) => x.targetUid === e.uid).map((x) => (
+                <div key={x.id} style={{
+                  position: 'absolute',
+                  top: 6,
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  color: x.color,
+                  fontWeight: 900,
+                  fontSize: 12,
+                  whiteSpace: 'nowrap',
+                  textShadow: '0 2px 4px #000',
+                  pointerEvents: 'none'
+                }}>
+                  {x.text}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+
+        {/* Экран победы/поражения */}
+        {winner && (
+          <div style={{
+            position: 'absolute',
+            inset: 0,
+            background: 'rgba(9, 13, 22, 0.88)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderRadius: 14,
+            zIndex: 30
+          }}>
+            <div style={{ fontSize: 28, fontWeight: 900, color: winner === 'PLAYER' ? '#fbbf24' : '#f43f5e' }}>
+              {winner === 'PLAYER' ? 'ПОБЕДА!' : 'ПОРАЖЕНИЕ'}
+            </div>
+            <button
+              onClick={restartBattle}
+              style={{
+                marginTop: 14,
+                background: '#fbbf24',
+                color: '#090d16',
+                border: 'none',
+                borderRadius: 10,
+                padding: '10px 24px',
+                fontWeight: 900,
+                fontSize: 14
+              }}
+            >
+              Играть снова
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Нижняя панель навыков */}
+      <div style={{
+        height: 64,
+        background: 'rgba(15, 23, 42, 0.9)',
+        border: '1px solid #1e293b',
+        borderRadius: 10,
+        padding: '6px 14px',
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center'
+      }}>
+        {activeUnit && activeUnit.team === 'PLAYER' ? (
+          <>
+            <div>
+              <div style={{ fontWeight: 900, fontSize: 14, color: activeUnit.color }}>
+                {activeUnit.name} <span style={{ color: '#94a3b8', fontSize: 11 }}>({activeUnit.role})</span>
+              </div>
+              <div style={{ fontSize: 10, color: '#64748b' }}>Нажми на врага для выбора цели</div>
+            </div>
+            <div style={{ display: 'flex', gap: 10 }}>
+              {activeUnit.skills.map((sk, idx) => {
+                const cd = sk.currentCooldown > 0;
+                return (
+                  <button
+                    key={sk.id}
+                    disabled={!manualTurn || cd}
+                    onClick={() => castSkill(activeUnit, sk)}
+                    style={{
+                      position: 'relative',
+                      width: 120,
+                      height: 48,
+                      borderRadius: 8,
+                      border: cd ? '1px solid #1e293b' : '1px solid rgba(251, 191, 36, 0.5)',
+                      background: cd ? '#090d16' : '#1e293b',
+                      color: '#fff',
+                      opacity: cd ? 0.55 : 1,
+                      textAlign: 'left',
+                      padding: '4px 8px'
+                    }}
+                  >
+                    <div style={{ fontSize: 10, fontWeight: 900, color: '#fbbf24' }}>A{idx + 1}</div>
+                    <div style={{ fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {sk.name}
+                    </div>
+                    {cd && (
+                      <div style={{
+                        position: 'absolute',
+                        inset: 0,
+                        background: 'rgba(0,0,0,0.75)',
+                        borderRadius: 8,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: 16,
+                        fontWeight: 900,
+                        color: '#fbbf24'
+                      }}>
+                        {sk.currentCooldown}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <div style={{ width: '100%', textAlign: 'center', fontSize: 12, color: '#64748b', fontWeight: 700 }}>
+            {isAuto ? 'Идёт АВТО-БОЙ...' : 'Накопление шкалы хода...'}
+          </div>
+        )}
       </div>
     </div>
   );
