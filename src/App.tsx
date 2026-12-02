@@ -5,14 +5,17 @@ import {
   AutoPriority,
   BattleMode,
   BattleUnit,
+  BOSS_PROFILES,
+  BossId,
   buildBattleUnitFromOwned,
   calculateDamage,
   checkDebuffLanded,
-  createCampaignEnemies,
+  createCampaignWave,
   createClanBossEnemies,
-  createDungeonBoss,
+  createSelectedBossEnemies,
   createStarterArtifacts,
   createStarterRoster,
+  createTowerEnemies,
   generateArtifact,
   GEAR_SET_LABELS,
   GEAR_SLOT_LABELS,
@@ -37,7 +40,7 @@ interface PopText {
   color: string;
 }
 
-const SAVE_KEY = 'stickman_raid_save_v4';
+const SAVE_KEY = 'stickman_raid_save_v5';
 
 export default function App() {
   const loadSaved = () => {
@@ -55,7 +58,10 @@ export default function App() {
   const [screen, setScreen] = useState<'MENU' | 'ROSTER' | 'GEAR' | 'BACKUP' | 'BATTLE'>('MENU');
   const [mode, setMode] = useState<BattleMode>('CAMPAIGN');
   const [stage, setStage] = useState<number>(saved?.stage ?? 1);
-  const [dungeonFloor, setDungeonFloor] = useState<number>(saved?.dungeonFloor ?? 1);
+  const [campaignWave, setCampaignWave] = useState<1 | 2>(1);
+  const [selectedBoss, setSelectedBoss] = useState<BossId>(saved?.selectedBoss ?? 'GOLEM_SPD');
+  const [bossTier, setBossTier] = useState<number>(saved?.bossTier ?? 1);
+  const [towerFloor, setTowerFloor] = useState<number>(saved?.towerFloor ?? 1);
   const [silver, setSilver] = useState<number>(saved?.silver ?? 1500);
 
   const [ancientShards, setAncientShards] = useState<number>(saved?.ancientShards ?? 4);
@@ -90,7 +96,7 @@ export default function App() {
   const [attackingUid, setAttackingUid] = useState<string | null>(null);
   const [hitUids, setHitUids] = useState<Set<string>>(new Set());
   const [arenaShake, setArenaShake] = useState<boolean>(false);
-  const [targetEnemyUid, setTargetEnemyUid] = useState<string>('e1');
+  const [targetEnemyUid, setTargetEnemyUid] = useState<string>('w1_e1');
   const [isAuto, setIsAuto] = useState<boolean>(false);
   const [speedMult, setSpeedMult] = useState<1 | 2 | 4>(1);
   const [pops, setPops] = useState<PopText[]>([]);
@@ -110,7 +116,9 @@ export default function App() {
         SAVE_KEY,
         JSON.stringify({
           stage,
-          dungeonFloor,
+          selectedBoss,
+          bossTier,
+          towerFloor,
           silver,
           ancientShards,
           voidShards,
@@ -127,7 +135,9 @@ export default function App() {
     }
   }, [
     stage,
-    dungeonFloor,
+    selectedBoss,
+    bossTier,
+    towerFloor,
     silver,
     ancientShards,
     voidShards,
@@ -288,17 +298,35 @@ export default function App() {
     });
   };
 
-  const buildActivePlayerTeam = (): BattleUnit[] => {
+  const buildActivePlayerTeam = (preserveHpFrom?: BattleUnit[]): BattleUnit[] => {
     const chosen = roster.filter((h) => teamIds.includes(h.instanceId)).slice(0, 4);
     const list = chosen.length > 0 ? chosen : roster.slice(0, 4);
-    return list.map((h, idx) => buildBattleUnitFromOwned(h, artifacts, idx));
+    return list.map((h, idx) => {
+      const built = buildBattleUnitFromOwned(h, artifacts, idx);
+      const prevUnit = preserveHpFrom?.find(
+        (u) => u.team === 'PLAYER' && u.heroInstanceId === h.instanceId && !u.isDead
+      );
+      if (prevUnit) {
+        return {
+          ...built,
+          currentHp: Math.min(built.maxHp, prevUnit.currentHp),
+          shieldHp: prevUnit.shieldHp,
+          effects: prevUnit.effects
+        };
+      }
+      return built;
+    });
   };
 
-  const startBattle = (selectedMode: BattleMode, levelNum = 1) => {
+  const startBattle = (selectedMode: BattleMode, levelNum = 1, waveNum: 1 | 2 = 1, carryTeam?: BattleUnit[]) => {
     busyRef.current = false;
     setMode(selectedMode);
-    if (selectedMode === 'CAMPAIGN') setStage(levelNum);
-    if (selectedMode === 'DUNGEON') setDungeonFloor(levelNum);
+    if (selectedMode === 'CAMPAIGN') {
+      setStage(levelNum);
+      setCampaignWave(waveNum);
+    }
+    if (selectedMode === 'BOSS_SELECT') setBossTier(levelNum);
+    if (selectedMode === 'TOWER') setTowerFloor(levelNum);
 
     setActiveUid(null);
     setAttackingUid(null);
@@ -307,29 +335,44 @@ export default function App() {
     setWinner(null);
     setRewardText('');
     setInspectedSkillDesc('');
-    setTotalBossDamage(0);
-    setBossTurnsCount(0);
+    if (!carryTeam) {
+      setTotalBossDamage(0);
+      setBossTurnsCount(0);
+    }
 
     const enemies =
       selectedMode === 'CLAN_BOSS'
         ? createClanBossEnemies()
-        : selectedMode === 'DUNGEON'
-        ? createDungeonBoss(levelNum)
-        : createCampaignEnemies(levelNum);
+        : selectedMode === 'BOSS_SELECT'
+        ? createSelectedBossEnemies(selectedBoss, levelNum)
+        : selectedMode === 'TOWER'
+        ? createTowerEnemies(levelNum)
+        : createCampaignWave(levelNum, waveNum);
 
+    const prof = BOSS_PROFILES.find((b) => b.id === selectedBoss) || BOSS_PROFILES[0];
     setTargetEnemyUid(enemies[0].uid);
     setLog(
       selectedMode === 'CLAN_BOSS'
         ? 'Клановый Босс: ярость растёт каждые 3 хода!'
-        : selectedMode === 'DUNGEON'
-        ? `Подземелье — Этаж ${levelNum} (${enemies[0].name})`
-        : `Кампания — Этап ${levelNum}`
+        : selectedMode === 'BOSS_SELECT'
+        ? `Босс: ${prof.name} (Ур.${levelNum}) • Награда: ${prof.lootLabel}`
+        : selectedMode === 'TOWER'
+        ? `Башня Испытаний — Этаж ${levelNum}`
+        : `Кампания — Этап ${levelNum} (Волна ${waveNum}/2)`
     );
-    setUnits([...buildActivePlayerTeam(), ...enemies]);
+    setUnits([...buildActivePlayerTeam(carryTeam), ...enemies]);
     setScreen('BATTLE');
   };
 
   const finishBattleWithResult = (side: 'PLAYER' | 'ENEMY') => {
+    if (mode === 'CAMPAIGN' && side === 'PLAYER' && campaignWave === 1) {
+      setLog(`Волна 1/2 зачищена! Переход на Волну 2/2 этапа ${stage}...`);
+      setTimeout(() => {
+        startBattle('CAMPAIGN', stage, 2, unitsRef.current);
+      }, 650);
+      return;
+    }
+
     setWinner(side);
 
     if (mode === 'CLAN_BOSS') {
@@ -353,22 +396,53 @@ export default function App() {
       return;
     }
 
-    if (mode === 'DUNGEON') {
+    if (mode === 'BOSS_SELECT') {
+      const prof = BOSS_PROFILES.find((b) => b.id === selectedBoss) || BOSS_PROFILES[0];
       if (side === 'PLAYER') {
-        const drop = generateArtifact(dungeonFloor);
-        const earnedSilver = 350 + dungeonFloor * 150;
+        const drop = generateArtifact(bossTier, prof.dropSet);
+        const earnedSilver = 400 + bossTier * 150;
         setArtifacts((prev) => [...prev, drop]);
         setSilver((s) => s + earnedSilver);
-        setDungeonFloor((fl) => Math.min(5, fl + 1));
-        setRewardText(`Дроп: ${drop.name} • +${earnedSilver} серебра`);
+        let shardText = '';
+        if (prof.bonusShard === 'MYTHIC') {
+          setMythicShards((m) => m + 1);
+          shardText = ' • +1 Мифический осколок';
+        } else if (prof.bonusShard === 'VOID') {
+          setVoidShards((v) => v + 1);
+          shardText = ' • +1 Войд осколок';
+        } else if (prof.bonusShard === 'ANCIENT') {
+          setAncientShards((a) => a + 1);
+          shardText = ' • +1 Древний осколок';
+        }
+        setRewardText(`Дроп: ${drop.name} • +${earnedSilver} серебра${shardText}`);
       } else {
-        setRewardText('Босс подземелья пробил пачку — одень сеты и качни уровень');
+        setRewardText('Босс оказался сильнее — качни уровень, сеты и рейдовые статы');
+      }
+      return;
+    }
+
+    if (mode === 'TOWER') {
+      if (side === 'PLAYER') {
+        const earnedSilver = 350 + towerFloor * 140;
+        setSilver((s) => s + earnedSilver);
+        let bonus = '';
+        if (towerFloor % 3 === 0) {
+          setVoidShards((v) => v + 1);
+          bonus = ' • +1 Войд осколок';
+        } else {
+          setAncientShards((a) => a + 1);
+          bonus = ' • +1 Древний осколок';
+        }
+        setTowerFloor((f) => Math.min(20, f + 1));
+        setRewardText(`Этаж пройден! +${earnedSilver} серебра${bonus}`);
+      } else {
+        setRewardText('На этом этаже Башни нужен более высокий урон или контроль');
       }
       return;
     }
 
     if (side === 'PLAYER') {
-      const earnedSilver = 450 + stage * 200;
+      const earnedSilver = 500 + stage * 220;
       let shardMsg = '';
       if (stage % 4 === 0) {
         setVoidShards((v) => v + 1);
@@ -379,7 +453,7 @@ export default function App() {
       }
       setSilver((s) => s + earnedSilver);
       setStage((st) => Math.min(10, st + 1));
-      setRewardText(`Награда: +${earnedSilver} серебра${shardMsg}`);
+      setRewardText(`Этап зачищен! +${earnedSilver} серебра${shardMsg}`);
     } else {
       setRewardText('Прокачай героев, надень шмот или смени состав пачки');
     }
@@ -455,7 +529,8 @@ export default function App() {
         if (poisons > 0) {
           const hasDefDown = u.effects.some((e) => e.type === 'DEF_DOWN');
           const vexBonus = hasDefDown ? 1.25 : 1;
-          const dmg = Math.round(u.maxHp * 0.05 * poisons * vexBonus);
+          const poisBonus = 1 + (u.poisonPower || 0) / 100;
+          const dmg = Math.round(u.maxHp * 0.05 * poisons * vexBonus * poisBonus);
           hp = Math.max(0, hp - dmg);
           if (u.team === 'ENEMY') {
             setTotalBossDamage((d) => d + dmg);
@@ -468,7 +543,7 @@ export default function App() {
           return { ...u, currentHp: 0, shieldHp: 0, isDead: true, turnMeter: 0, effects: [] };
         }
 
-        if (u.heroInstanceId?.includes('bastion')) {
+        if (u.heroInstanceId?.includes('bastion') || u.heroInstanceId?.includes('aegis')) {
           const shieldAmt = Math.round(u.maxHp * 0.14);
           shield += shieldAmt;
           addPop(u.uid, `+${shieldAmt} ЩИТ`, '#fb923c');
@@ -632,7 +707,8 @@ export default function App() {
                   caster.acc,
                   next.res,
                   skill.applyEffect.chance,
-                  bonusDebuffChance
+                  bonusDebuffChance,
+                  caster.controlAcc
                 )
               ) {
                 const stack = skill.applyEffect.type === 'POISON';
@@ -718,7 +794,9 @@ export default function App() {
   if (screen === 'BACKUP') {
     const currentSnapshot = JSON.stringify({
       stage,
-      dungeonFloor,
+      selectedBoss,
+      bossTier,
+      towerFloor,
       silver,
       ancientShards,
       voidShards,
@@ -739,7 +817,9 @@ export default function App() {
         if (typeof parsed.mythicShards === 'number') setMythicShards(parsed.mythicShards);
         if (typeof parsed.mythicPity === 'number') setMythicPity(parsed.mythicPity);
         if (typeof parsed.stage === 'number') setStage(parsed.stage);
-        if (typeof parsed.dungeonFloor === 'number') setDungeonFloor(parsed.dungeonFloor);
+        if (parsed.selectedBoss) setSelectedBoss(parsed.selectedBoss);
+        if (typeof parsed.bossTier === 'number') setBossTier(parsed.bossTier);
+        if (typeof parsed.towerFloor === 'number') setTowerFloor(parsed.towerFloor);
         if (typeof parsed.bestBossDamage === 'number') setBestBossDamage(parsed.bestBossDamage);
         if (Array.isArray(parsed.roster) && parsed.roster.length > 0) setRoster(parsed.roster);
         if (Array.isArray(parsed.teamIds) && parsed.teamIds.length > 0) setTeamIds(parsed.teamIds);
@@ -873,7 +953,7 @@ export default function App() {
             >
               ← Меню
             </button>
-            <span style={{ fontWeight: 900, fontSize: 13 }}>АРТЕФАКТЫ И СЕТЫ</span>
+            <span style={{ fontWeight: 900, fontSize: 13 }}>АРТЕФАКТЫ И РЕЙД-СТАТЫ</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {heroFull.equipped.length > 0 && (
@@ -940,11 +1020,10 @@ export default function App() {
           <span>DEF: <b>{heroFull.def}</b></span>
           <span>SPD: <b>{heroFull.spd}</b></span>
           <span>КРИТ: <b>{heroFull.critRate}% / {heroFull.critDmg}%</b></span>
-          <span>МЕТК: <b>{heroFull.acc}</b></span>
-          <span>СОПР: <b>{heroFull.res}</b></span>
-          {heroFull.lifestealPct > 0 && (
-            <span style={{ color: '#4ade80' }}>Вампиризм {heroFull.lifestealPct}%</span>
-          )}
+          <span style={{ color: '#fbbf24' }}>Пробой: <b>{heroFull.armorPen}%</b></span>
+          <span style={{ color: '#84cc16' }}>Яды: <b>+{heroFull.poisonPower}%</b></span>
+          <span style={{ color: '#f43f5e' }}>По боссам: <b>+{heroFull.bossBonus}%</b></span>
+          <span style={{ color: '#38bdf8' }}>Контр-ACC: <b>+{heroFull.controlAcc}</b></span>
         </div>
 
         <div
@@ -1038,6 +1117,8 @@ export default function App() {
         return `${s.tpl.name} (${h.level} ур.)`;
       });
 
+    const curBossProf = BOSS_PROFILES.find((b) => b.id === selectedBoss) || BOSS_PROFILES[0];
+
     return (
       <div
         style={{
@@ -1057,7 +1138,7 @@ export default function App() {
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 16, fontWeight: 900, color: '#fbbf24', letterSpacing: 1 }}>
+            <div style={{ fontSize: 15, fontWeight: 900, color: '#fbbf24', letterSpacing: 1 }}>
               STICKMAN RAID
             </div>
             <div
@@ -1086,7 +1167,7 @@ export default function App() {
                 fontWeight: 900
               }}
             >
-              Герои (36)
+              Герои (66)
             </button>
             <button
               onClick={() => setScreen('GEAR')}
@@ -1131,36 +1212,36 @@ export default function App() {
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, margin: '6px 0' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, margin: '6px 0' }}>
           <div
             style={{
               background: 'rgba(15, 23, 42, 0.92)',
               border: '1px solid #334155',
-              borderRadius: 11,
-              padding: 10,
+              borderRadius: 10,
+              padding: 8,
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between'
             }}
           >
             <div>
-              <div style={{ fontSize: 13, fontWeight: 900, color: '#fbbf24' }}>КАМПАНИЯ</div>
-              <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 3 }}>Этап {stage} из 10</div>
-              <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 3 }}>
-                Серебро и осколки за прохождение
+              <div style={{ fontSize: 12, fontWeight: 900, color: '#fbbf24' }}>КАМПАНИЯ</div>
+              <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 2 }}>Этап {stage}/10 • 2 волны</div>
+              <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 2 }}>
+                Серебро и осколки за зачистку
               </div>
             </div>
             <button
-              onClick={() => startBattle('CAMPAIGN', stage)}
+              onClick={() => startBattle('CAMPAIGN', stage, 1)}
               style={{
-                marginTop: 8,
+                marginTop: 6,
                 background: '#fbbf24',
                 color: '#090d16',
                 border: 'none',
-                borderRadius: 8,
-                padding: '7px 10px',
+                borderRadius: 7,
+                padding: '6px 8px',
                 fontWeight: 900,
-                fontSize: 11
+                fontSize: 10
               }}
             >
               БОЙ (ЭТАП {stage})
@@ -1171,34 +1252,87 @@ export default function App() {
             style={{
               background: 'rgba(15, 23, 42, 0.92)',
               border: '1px solid #1e3a8a',
-              borderRadius: 11,
-              padding: 10,
+              borderRadius: 10,
+              padding: 8,
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between'
             }}
           >
             <div>
-              <div style={{ fontSize: 13, fontWeight: 900, color: '#38bdf8' }}>ПОДЗЕМЕЛЬЕ</div>
-              <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 3 }}>Этаж {dungeonFloor} из 5</div>
-              <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 3 }}>
-                Разные боссы и сеты артефактов
+              <div style={{ fontSize: 12, fontWeight: 900, color: '#38bdf8' }}>ВЫБОР БОССА</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, marginTop: 4 }}>
+                {BOSS_PROFILES.map((bp) => (
+                  <button
+                    key={bp.id}
+                    onClick={() => setSelectedBoss(bp.id)}
+                    style={{
+                      background: selectedBoss === bp.id ? bp.color : '#0f172a',
+                      color: selectedBoss === bp.id ? '#090d16' : '#cbd5e1',
+                      border: `1px solid ${bp.color}88`,
+                      borderRadius: 5,
+                      padding: '2px 5px',
+                      fontSize: 8,
+                      fontWeight: 900
+                    }}
+                  >
+                    {bp.name.split(' ')[0]}
+                  </button>
+                ))}
+              </div>
+              <div style={{ fontSize: 9, color: '#fbbf24', marginTop: 4 }}>
+                {curBossProf.lootLabel} (Ур.{bossTier})
               </div>
             </div>
             <button
-              onClick={() => startBattle('DUNGEON', dungeonFloor)}
+              onClick={() => startBattle('BOSS_SELECT', bossTier)}
               style={{
-                marginTop: 8,
+                marginTop: 6,
                 background: '#38bdf8',
                 color: '#090d16',
                 border: 'none',
-                borderRadius: 8,
-                padding: '7px 10px',
+                borderRadius: 7,
+                padding: '6px 8px',
                 fontWeight: 900,
-                fontSize: 11
+                fontSize: 10
               }}
             >
-              ФАРМ (ЭТАЖ {dungeonFloor})
+              БИТЬ БОССА
+            </button>
+          </div>
+
+          <div
+            style={{
+              background: 'rgba(15, 23, 42, 0.92)',
+              border: '1px solid #581c87',
+              borderRadius: 10,
+              padding: 8,
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between'
+            }}
+          >
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 900, color: '#c084fc' }}>БАШНЯ</div>
+              <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 2 }}>Этаж {towerFloor}/20</div>
+              <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 2 }}>
+                Осколки за каждый этаж
+              </div>
+            </div>
+            <button
+              onClick={() => startBattle('TOWER', towerFloor)}
+              style={{
+                marginTop: 6,
+                background: '#c084fc',
+                color: '#090d16',
+                border: 'none',
+                borderRadius: 7,
+                padding: '6px 8px',
+                fontWeight: 900,
+                fontSize: 10
+              }}
+            >
+              ШТУРМ ({towerFloor} ЭТ.)
             </button>
           </div>
 
@@ -1206,31 +1340,31 @@ export default function App() {
             style={{
               background: 'rgba(15, 23, 42, 0.92)',
               border: '1px solid #7f1d1d',
-              borderRadius: 11,
-              padding: 10,
+              borderRadius: 10,
+              padding: 8,
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between'
             }}
           >
             <div>
-              <div style={{ fontSize: 13, fontWeight: 900, color: '#f43f5e' }}>КЛАНОВЫЙ БОСС</div>
-              <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 3 }}>Нарастающая ярость</div>
-              <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 3 }}>
-                Войд и мифические осколки за урон
+              <div style={{ fontSize: 12, fontWeight: 900, color: '#f43f5e' }}>КЛАН БОСС</div>
+              <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 2 }}>Ярость каждые 3 хода</div>
+              <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 2 }}>
+                Войд и миф. осколки за урон
               </div>
             </div>
             <button
               onClick={() => startBattle('CLAN_BOSS')}
               style={{
-                marginTop: 8,
+                marginTop: 6,
                 background: '#f43f5e',
                 color: '#fff',
                 border: 'none',
-                borderRadius: 8,
-                padding: '7px 10px',
+                borderRadius: 7,
+                padding: '6px 8px',
                 fontWeight: 900,
-                fontSize: 11
+                fontSize: 10
               }}
             >
               АТАКОВАТЬ КБ
@@ -1239,7 +1373,7 @@ export default function App() {
         </div>
 
         <div style={{ fontSize: 9, color: '#64748b', textAlign: 'center' }}>
-          36 героев • Редкие / Эпики / Легенды / Мифики • 3 вида осколков • Иконки и тактика АВТО
+          66 героев • Рейд-статы (Пробой, Яды, Боссы, Контр-ACC) • Выбор боссов • 2 волны в Кампании • Башня
         </div>
       </div>
     );
@@ -1287,7 +1421,7 @@ export default function App() {
               ← Меню
             </button>
             <span style={{ fontWeight: 900, fontSize: 12 }}>
-              ГЕРОИ ({roster.length}) • Пачка {teamIds.length}/4
+              ГЕРОИ ({roster.length}/66) • Пачка {teamIds.length}/4
             </span>
           </div>
 
@@ -1434,10 +1568,10 @@ export default function App() {
                     </div>
                     <div style={{ fontSize: 9, color: '#94a3b8' }}>{stats.tpl.role}</div>
                     <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 1 }}>
-                      HP {stats.maxHp} • ATK {stats.atk} • DEF {stats.def} • SPD {stats.spd} • ACC {stats.acc}
+                      HP {stats.maxHp} • ATK {stats.atk} • DEF {stats.def} • SPD {stats.spd} • Пробой {stats.armorPen}%
                     </div>
                     <div style={{ fontSize: 8, color: '#fbbf24', marginTop: 1 }}>
-                      Пасс ({stats.tpl.passiveName}): {stats.tpl.passiveHint}
+                      Пасс ({stats.tpl.passiveName}): {stats.tpl.passiveHint} • Боссы +{stats.bossBonus}%
                     </div>
                   </div>
                 </div>
@@ -1556,9 +1690,11 @@ export default function App() {
           <span style={{ color: '#38bdf8', fontWeight: 900, fontSize: 11, whiteSpace: 'nowrap' }}>
             {mode === 'CLAN_BOSS'
               ? `УРОН: ${totalBossDamage.toLocaleString('ru-RU')} (Яр.${Math.floor(bossTurnsCount / 3)})`
-              : mode === 'DUNGEON'
-              ? `ДАНЖ ${dungeonFloor}`
-              : `ЭТАП ${stage}`}
+              : mode === 'BOSS_SELECT'
+              ? `БОСС УР.${bossTier}`
+              : mode === 'TOWER'
+              ? `БАШНЯ ${towerFloor}`
+              : `ЭТАП ${stage} (${campaignWave}/2)`}
           </span>
           <span
             style={{
@@ -1608,11 +1744,14 @@ export default function App() {
                 mode,
                 mode === 'CAMPAIGN' && winner === 'PLAYER'
                   ? Math.max(1, stage - 1)
-                  : mode === 'DUNGEON' && winner === 'PLAYER'
-                  ? Math.max(1, dungeonFloor - 1)
-                  : mode === 'DUNGEON'
-                  ? dungeonFloor
-                  : stage
+                  : mode === 'TOWER' && winner === 'PLAYER'
+                  ? Math.max(1, towerFloor - 1)
+                  : mode === 'BOSS_SELECT'
+                  ? bossTier
+                  : mode === 'TOWER'
+                  ? towerFloor
+                  : stage,
+                1
               )
             }
             style={{
@@ -1782,7 +1921,13 @@ export default function App() {
             )}
             <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
               <button
-                onClick={() => startBattle(mode, mode === 'DUNGEON' ? dungeonFloor : stage)}
+                onClick={() =>
+                  startBattle(
+                    mode,
+                    mode === 'BOSS_SELECT' ? bossTier : mode === 'TOWER' ? towerFloor : stage,
+                    1
+                  )
+                }
                 style={{
                   background: '#fbbf24',
                   color: '#090d16',
@@ -1795,8 +1940,8 @@ export default function App() {
               >
                 {mode === 'CAMPAIGN' && winner === 'PLAYER'
                   ? `Этап ${stage}`
-                  : mode === 'DUNGEON' && winner === 'PLAYER'
-                  ? `Этаж ${dungeonFloor}`
+                  : mode === 'TOWER' && winner === 'PLAYER'
+                  ? `Этаж ${towerFloor}`
                   : 'Ещё раз'}
               </button>
               <button
