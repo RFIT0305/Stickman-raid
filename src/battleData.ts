@@ -17,6 +17,15 @@ export type ShardType = 'ANCIENT' | 'VOID' | 'MYTHIC';
 export type GearSlot = 'WEAPON' | 'ARMOR' | 'BOOTS' | 'GLOVES';
 export type GearSet = 'SPEED' | 'CRIT_DMG' | 'LIFESTEAL' | 'ACCURACY';
 export type AutoPriority = 'SMART' | 'DEBUFF_FIRST' | 'BUFF_FIRST' | 'SAVE_A3';
+export type LeaderAuraType = 'SPD_PCT' | 'ATK_PCT' | 'HP_PCT' | 'ACC_FLAT';
+
+export const MAX_HERO_LEVEL = 100;
+
+export const SHARD_PITY_LIMITS: Record<ShardType, number> = {
+  ANCIENT: 110,
+  VOID: 120,
+  MYTHIC: 150
+};
 
 export interface ActiveEffect {
   type: EffectType;
@@ -55,6 +64,9 @@ export interface HeroTemplate {
   role: string;
   passiveName: string;
   passiveHint: string;
+  auraLabel: string;
+  auraType: LeaderAuraType;
+  auraValue: number;
   rarity: Rarity;
   affinity: Affinity;
   model: CharacterModel;
@@ -67,11 +79,10 @@ export interface HeroTemplate {
   critDmg: number;
   acc: number;
   res: number;
-  // Рейдовые характеристики
-  armorPen: number;   // % игнорирования защиты цели
-  poisonPower: number; // % усиления урона от ядов
-  bossBonus: number;   // % доп. урона по боссам
-  controlAcc: number;  // доп. меткость для контроля/дебаффов
+  armorPen: number;
+  poisonPower: number;
+  bossBonus: number;
+  controlAcc: number;
   skills: SkillTemplate[];
 }
 
@@ -96,6 +107,14 @@ export interface OwnedHero {
   level: number;
   rank: number;
   autoPriority?: AutoPriority;
+}
+
+export interface SummonLogEntry {
+  id: string;
+  heroName: string;
+  rarity: Rarity;
+  shard: ShardType;
+  wasPity: boolean;
 }
 
 export interface BattleUnit {
@@ -158,10 +177,10 @@ export const BOSS_PROFILES: BossProfile[] = [
     affinity: 'MAGIC',
     model: 'BASTION',
     color: '#38bdf8',
-    baseHp: 15500,
-    baseAtk: 215,
-    baseDef: 195,
-    baseSpd: 100
+    baseHp: 17500,
+    baseAtk: 225,
+    baseDef: 210,
+    baseSpd: 102
   },
   {
     id: 'VENOM_CRIT',
@@ -173,10 +192,10 @@ export const BOSS_PROFILES: BossProfile[] = [
     affinity: 'SPIRIT',
     model: 'NIX',
     color: '#84cc16',
-    baseHp: 16500,
-    baseAtk: 235,
-    baseDef: 175,
-    baseSpd: 103
+    baseHp: 18500,
+    baseAtk: 245,
+    baseDef: 190,
+    baseSpd: 105
   },
   {
     id: 'WARDEN_VAMP',
@@ -188,10 +207,10 @@ export const BOSS_PROFILES: BossProfile[] = [
     affinity: 'FORCE',
     model: 'BORG',
     color: '#ef4444',
-    baseHp: 18500,
-    baseAtk: 245,
-    baseDef: 215,
-    baseSpd: 99
+    baseHp: 21000,
+    baseAtk: 260,
+    baseDef: 230,
+    baseSpd: 101
   },
   {
     id: 'REAPER_ACC',
@@ -203,10 +222,10 @@ export const BOSS_PROFILES: BossProfile[] = [
     affinity: 'VOID',
     model: 'MORT',
     color: '#c084fc',
-    baseHp: 21000,
-    baseAtk: 265,
-    baseDef: 225,
-    baseSpd: 106
+    baseHp: 24000,
+    baseAtk: 280,
+    baseDef: 245,
+    baseSpd: 108
   }
 ];
 
@@ -221,17 +240,17 @@ export const SHARD_INFO: Record<ShardType, { label: string; color: string; desc:
   ANCIENT: {
     label: 'Древний',
     color: '#38bdf8',
-    desc: 'Редкие 62% • Эпики 28% • Легенды 10%'
+    desc: 'Жёсткий шанс: Легенда 2.2% • Эпик 11% • Редкий 86.8% • Гарант 110'
   },
   VOID: {
     label: 'Войд',
     color: '#c084fc',
-    desc: 'Эпики 65% • Легенды 30% • Мифики 5%'
+    desc: 'Жёсткий шанс: Мифик 0.8% • Легенда 8% • Эпик 91.2% • Гарант 120'
   },
   MYTHIC: {
     label: 'Мифический',
     color: '#f43f5e',
-    desc: 'Легенды 75% • Мифики 25% (гарант на 5-й)'
+    desc: 'Жёсткий шанс: Мифик 3.5% • Легенда 96.5% • Гарант 150'
   }
 };
 
@@ -313,15 +332,15 @@ const sk = (
   }
 ];
 
-interface HeroSpec {
-  id: string;
-  name: string;
+interface ArchetypeDef {
   role: string;
   pName: string;
   pHint: string;
-  rarity: Rarity;
   aff: Affinity;
   model: CharacterModel;
+  auraType: LeaderAuraType;
+  auraValue: number;
+  auraLabel: string;
   hp: number;
   atk: number;
   def: number;
@@ -340,146 +359,352 @@ interface HeroSpec {
   ex?: Partial<SkillTemplate>;
 }
 
-const buildHero = (s: HeroSpec): HeroTemplate => ({
-  baseId: s.id,
-  name: s.name,
-  role: s.role,
-  passiveName: s.pName,
-  passiveHint: s.pHint,
-  rarity: s.rarity,
-  affinity: s.aff,
-  model: s.model,
-  color: RARITY_LABELS[s.rarity].color,
-  baseHp: s.hp,
-  baseAtk: s.atk,
-  baseDef: s.def,
-  baseSpd: s.spd,
-  critRate: s.cr,
-  critDmg: s.cd,
-  acc: s.acc,
-  res: s.res,
-  armorPen: s.pen,
-  poisonPower: s.pois,
-  bossBonus: s.boss,
-  controlAcc: s.ctrl,
-  skills: sk(
-    s.a1[0], s.a1[1], s.a1[2],
-    s.a2[0], s.a2[1], s.a2[2], s.a2[3], s.a2[4], s.a2[5],
-    s.a3[0], s.a3[1], s.a3[2], s.a3[3], s.a3[4], s.a3[5],
-    s.ex
-  )
-});
-
-const SPECS: HeroSpec[] = [
-  // ================= РЕДКИЕ (20 героев) =================
-  { id: 'r_guard', name: 'Рекрут Гард', role: 'Боец', pName: 'Выучка', pHint: '+5% крит', rarity: 'RARE', aff: 'FORCE', model: 'BORG', hp: 1750, atk: 130, def: 110, spd: 95, cr: 18, cd: 50, acc: 15, res: 15, pen: 5, pois: 0, boss: 5, ctrl: 5, a1: ['Удар клинком', '1 цель', 1.75], a2: ['Рассечение', 'Вешает -DEF', '1 цель • -DEF', 2.1, 'SINGLE_ENEMY', { type: 'DEF_DOWN', turns: 2, chance: 65, isDebuff: true }], a3: ['Боевой Напор', '+ATK команде', 'Всем • +ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }] },
-  { id: 'r_acolyte', name: 'Послушник Эйр', role: 'Лекарь', pName: 'Молитва', pHint: '+8% хил', rarity: 'RARE', aff: 'MAGIC', model: 'SERAPH', hp: 1900, atk: 115, def: 115, spd: 98, cr: 15, cd: 50, acc: 15, res: 20, pen: 0, pois: 0, boss: 5, ctrl: 5, a1: ['Разряд света', '1 цель', 1.6], a2: ['Исцеление', 'Хил 18% всем', 'Всем • Хил', 0, 'ALL_ALLIES', undefined], a3: ['Поток', '+22% ход + SPD', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }] },
-  { id: 'r_herbalist', name: 'Травник Брим', role: 'Ядовик', pName: 'Споры', pHint: '+10% шанс яда', rarity: 'RARE', aff: 'SPIRIT', model: 'NIX', hp: 1650, atk: 145, def: 95, spd: 96, cr: 18, cd: 52, acc: 25, res: 15, pen: 0, pois: 10, boss: 8, ctrl: 8, a1: ['Склянка яда', '1 цель • Яд', 1.65], a2: ['Облако спор', 'Яд всем врагам', 'AOE • Яд', 1.4, 'ALL_ENEMIES', { type: 'POISON', turns: 2, chance: 65, isDebuff: true }], a3: ['Концентрат', 'Сильный яд в цель', '1 цель • Яд', 2.3, 'SINGLE_ENEMY', { type: 'POISON', turns: 2, chance: 75, isDebuff: true }] },
-  { id: 'r_scout', name: 'Следопыт Тарн', role: 'Контроллер', pName: 'Зоркость', pHint: '+10 меткости', rarity: 'RARE', aff: 'VOID', model: 'VEX', hp: 1700, atk: 150, def: 100, spd: 100, cr: 22, cd: 55, acc: 25, res: 15, pen: 5, pois: 0, boss: 5, ctrl: 12, a1: ['Быстрый выпад', '1 цель', 1.8], a2: ['Ослабление', 'Вешает -DEF', '1 цель • -DEF', 2.0, 'SINGLE_ENEMY', { type: 'DEF_DOWN', turns: 2, chance: 70, isDebuff: true }], a3: ['Толчок', 'Шанс стана', '1 цель • Стан', 2.4, 'SINGLE_ENEMY', { type: 'STUN', turns: 1, chance: 60, isDebuff: true }] },
-  { id: 'r_bulwark', name: 'Стражник Дорн', role: 'Щитовик', pName: 'Стойка', pHint: '+8% DEF', rarity: 'RARE', aff: 'FORCE', model: 'BASTION', hp: 2050, atk: 120, def: 130, spd: 92, cr: 15, cd: 50, acc: 15, res: 20, pen: 5, pois: 0, boss: 8, ctrl: 5, a1: ['Удар щитом', '1 цель', 1.65], a2: ['Барьер', 'Щит 18% HP', 'Всем • Щит', 0, 'ALL_ALLIES', { type: 'SHIELD', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 18 }], a3: ['Укрепление', 'Щит 22% + ATK', 'Всем • Щит+ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 22 }] },
-  { id: 'r_striker', name: 'Дуэлянт Кал', role: 'ДД', pName: 'Точность', pHint: '+10% крит. урон', rarity: 'RARE', aff: 'SPIRIT', model: 'KELVIN', hp: 1600, atk: 165, def: 95, spd: 99, cr: 25, cd: 60, acc: 15, res: 15, pen: 8, pois: 0, boss: 8, ctrl: 0, a1: ['Резкий выпад', '1 цель', 1.95], a2: ['Сильный удар', 'Урон по цели', '1 цель • Урон', 2.6, 'SINGLE_ENEMY', undefined], a3: ['Шквал', 'AOE урон', 'AOE • Урон', 1.65, 'ALL_ENEMIES', undefined] },
-  { id: 'r_zephyr', name: 'Вестник Лир', role: 'Заливщик', pName: 'Лёгкий шаг', pHint: '+4 SPD', rarity: 'RARE', aff: 'MAGIC', model: 'VALKYR', hp: 1750, atk: 130, def: 105, spd: 103, cr: 18, cd: 52, acc: 15, res: 20, pen: 0, pois: 0, boss: 5, ctrl: 5, a1: ['Выпад ветра', '1 цель', 1.7], a2: ['Ветер', '+SPD команде', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }], a3: ['Заряд', '+22% ход + ATK', 'Всем • +ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }] },
-  { id: 'r_shade', name: 'Тень Морган', role: 'Контроллер', pName: 'Холод', pHint: '+10 меткости', rarity: 'RARE', aff: 'VOID', model: 'MORT', hp: 1700, atk: 155, def: 100, spd: 97, cr: 20, cd: 55, acc: 25, res: 15, pen: 5, pois: 0, boss: 5, ctrl: 12, a1: ['Взмах тени', '1 цель', 1.8], a2: ['Проклятие', 'Вешает -DEF', '1 цель • -DEF', 2.05, 'SINGLE_ENEMY', { type: 'DEF_DOWN', turns: 2, chance: 70, isDebuff: true }], a3: ['Страх', 'AOE с шансом стана', 'AOE • Стан', 1.55, 'ALL_ENEMIES', { type: 'STUN', turns: 1, chance: 55, isDebuff: true }] },
-  { id: 'r_crusher', name: 'Дробитель Гром', role: 'Разлом брони', pName: 'Молот', pHint: '+10% по -DEF', rarity: 'RARE', aff: 'FORCE', model: 'BORG', hp: 1900, atk: 145, def: 120, spd: 94, cr: 20, cd: 55, acc: 25, res: 15, pen: 10, pois: 0, boss: 8, ctrl: 8, a1: ['Удар молотом', '1 цель', 1.8], a2: ['Трещина', 'Вешает -DEF', '1 цель • -DEF', 2.15, 'SINGLE_ENEMY', { type: 'DEF_DOWN', turns: 2, chance: 75, isDebuff: true }], a3: ['Сокрушение', 'Тяжёлый удар', '1 цель • Урон', 2.8, 'SINGLE_ENEMY', undefined] },
-  { id: 'r_mender', name: 'Целитель Орион', role: 'Лекарь', pName: 'Свет', pHint: '+15 сопрот.', rarity: 'RARE', aff: 'MAGIC', model: 'SERAPH', hp: 1950, atk: 115, def: 115, spd: 97, cr: 15, cd: 50, acc: 15, res: 25, pen: 0, pois: 0, boss: 5, ctrl: 5, a1: ['Удар посохом', '1 цель', 1.6], a2: ['Волна света', 'Хил 18% всем', 'Всем • Хил', 0, 'ALL_ALLIES', undefined], a3: ['Благодать', '+22% ход + SPD', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }] },
-  { id: 'r_archer', name: 'Стрелок Кир', role: 'ДД', pName: 'Глаз орла', pHint: '+6% крит', rarity: 'RARE', aff: 'SPIRIT', model: 'VEX', hp: 1620, atk: 160, def: 96, spd: 101, cr: 24, cd: 58, acc: 15, res: 15, pen: 6, pois: 0, boss: 8, ctrl: 0, a1: ['Точный выстрел', '1 цель', 1.9], a2: ['Пронзающий', 'Урон по цели', '1 цель • Урон', 2.55, 'SINGLE_ENEMY', undefined], a3: ['Ливень стрел', 'AOE урон', 'AOE • Урон', 1.6, 'ALL_ENEMIES', undefined] },
-  { id: 'r_monk', name: 'Монах Лин', role: 'Боец', pName: 'Дзен', pHint: '+10 сопрот.', rarity: 'RARE', aff: 'FORCE', model: 'KELVIN', hp: 1800, atk: 140, def: 112, spd: 98, cr: 20, cd: 54, acc: 18, res: 22, pen: 6, pois: 0, boss: 6, ctrl: 6, a1: ['Удар кулаком', '1 цель', 1.8], a2: ['Точка уязвимости', 'Вешает -DEF', '1 цель • -DEF', 2.0, 'SINGLE_ENEMY', { type: 'DEF_DOWN', turns: 2, chance: 65, isDebuff: true }], a3: ['Ярость духа', '+ATK команде', 'Всем • +ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }] },
-  { id: 'r_witch', name: 'Знахарка Мира', role: 'Ядовик', pName: 'Отвар', pHint: '+8% урон ядов', rarity: 'RARE', aff: 'SPIRIT', model: 'NIX', hp: 1680, atk: 142, def: 98, spd: 96, cr: 18, cd: 52, acc: 24, res: 16, pen: 0, pois: 12, boss: 8, ctrl: 8, a1: ['Капля яда', '1 цель • Яд', 1.65], a2: ['Дым яда', 'Яд всем врагам', 'AOE • Яд', 1.45, 'ALL_ENEMIES', { type: 'POISON', turns: 2, chance: 65, isDebuff: true }], a3: ['Сильный яд', 'Яд в одну цель', '1 цель • Яд', 2.25, 'SINGLE_ENEMY', { type: 'POISON', turns: 2, chance: 75, isDebuff: true }] },
-  { id: 'r_warden_s', name: 'Часовой Брам', role: 'Щитовик', pName: 'Дозор', pHint: '+8% щит', rarity: 'RARE', aff: 'FORCE', model: 'BASTION', hp: 2000, atk: 118, def: 125, spd: 93, cr: 15, cd: 50, acc: 15, res: 20, pen: 4, pois: 0, boss: 8, ctrl: 5, a1: ['Толчок', '1 цель', 1.65], a2: ['Покров', 'Щит 18% HP', 'Всем • Щит', 0, 'ALL_ALLIES', { type: 'SHIELD', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 18 }], a3: ['Сплочение', 'Щит 20% + ATK', 'Всем • Щит+ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 20 }] },
-  { id: 'r_runner', name: 'Гонец Свифт', role: 'Заливщик', pName: 'Рывок', pHint: '+5 SPD', rarity: 'RARE', aff: 'MAGIC', model: 'VALKYR', hp: 1720, atk: 128, def: 102, spd: 104, cr: 18, cd: 52, acc: 15, res: 18, pen: 0, pois: 0, boss: 5, ctrl: 5, a1: ['Быстрый тычок', '1 цель', 1.7], a2: ['Разгон', '+SPD команде', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }], a3: ['Воодушевление', '+22% ход + ATK', 'Всем • +ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }] },
-  { id: 'r_hexer', name: 'Колдун Вейл', role: 'Контроллер', pName: 'Порча', pHint: '+10 меткости', rarity: 'RARE', aff: 'VOID', model: 'MORT', hp: 1690, atk: 152, def: 98, spd: 98, cr: 20, cd: 54, acc: 25, res: 15, pen: 5, pois: 0, boss: 6, ctrl: 12, a1: ['Тёмный луч', '1 цель', 1.75], a2: ['Ослабление брони', 'Вешает -DEF', '1 цель • -DEF', 2.0, 'SINGLE_ENEMY', { type: 'DEF_DOWN', turns: 2, chance: 70, isDebuff: true }], a3: ['Оцепенение', 'AOE с шансом стана', 'AOE • Стан', 1.5, 'ALL_ENEMIES', { type: 'STUN', turns: 1, chance: 55, isDebuff: true }] },
-  { id: 'r_squire', name: 'Оруженосец Рок', role: 'Разлом брони', pName: 'Навык', pHint: '+8% пробой', rarity: 'RARE', aff: 'FORCE', model: 'BORG', hp: 1850, atk: 142, def: 116, spd: 95, cr: 20, cd: 54, acc: 22, res: 15, pen: 8, pois: 0, boss: 7, ctrl: 7, a1: ['Удар булавой', '1 цель', 1.75], a2: ['Надлом', 'Вешает -DEF', '1 цель • -DEF', 2.1, 'SINGLE_ENEMY', { type: 'DEF_DOWN', turns: 2, chance: 72, isDebuff: true }], a3: ['Сильный выпад', 'Урон по цели', '1 цель • Урон', 2.7, 'SINGLE_ENEMY', undefined] },
-  { id: 'r_cleric', name: 'Капеллан Сол', role: 'Лекарь', pName: 'Обет', pHint: '+8% хил', rarity: 'RARE', aff: 'MAGIC', model: 'SERAPH', hp: 1920, atk: 116, def: 114, spd: 97, cr: 15, cd: 50, acc: 15, res: 22, pen: 0, pois: 0, boss: 5, ctrl: 5, a1: ['Удар жезлом', '1 цель', 1.6], a2: ['Светлый пульс', 'Хил 18% всем', 'Всем • Хил', 0, 'ALL_ALLIES', undefined], a3: ['Попутный ритм', '+22% ход + SPD', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }] },
-  { id: 'r_fang', name: 'Клык Сэв', role: 'ДД', pName: 'Острота', pHint: '+10% крит. урон', rarity: 'RARE', aff: 'SPIRIT', model: 'KELVIN', hp: 1610, atk: 162, def: 95, spd: 100, cr: 25, cd: 60, acc: 15, res: 15, pen: 7, pois: 0, boss: 8, ctrl: 0, a1: ['Удар лезвием', '1 цель', 1.9], a2: ['Казнь', 'Урон по цели', '1 цель • Урон', 2.65, 'SINGLE_ENEMY', undefined], a3: ['Буря лезвий', 'AOE урон', 'AOE • Урон', 1.65, 'ALL_ENEMIES', undefined] },
-  { id: 'r_bastion_s', name: 'Оплот Гард', role: 'Щитовик', pName: 'Защита', pHint: '+15 сопрот.', rarity: 'RARE', aff: 'FORCE', model: 'BASTION', hp: 2020, atk: 118, def: 128, spd: 93, cr: 15, cd: 50, acc: 15, res: 25, pen: 4, pois: 0, boss: 8, ctrl: 5, a1: ['Удар панцирем', '1 цель', 1.65], a2: ['Купол', 'Щит 18% HP', 'Всем • Щит', 0, 'ALL_ALLIES', { type: 'SHIELD', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 18 }], a3: ['Стена', 'Щит 20% + ATK', 'Всем • Щит+ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 20 }] },
-
-  // ================= ЭПИЧЕСКИЕ (20 героев) =================
-  { id: 'borg', name: 'Борг Железный', role: 'Разлом брони', pName: 'Тяжёлый шаг', pHint: '+15% шанс дебаффов', rarity: 'EPIC', aff: 'FORCE', model: 'BORG', hp: 2850, atk: 215, def: 185, spd: 102, cr: 28, cd: 65, acc: 40, res: 25, pen: 15, pois: 0, boss: 14, ctrl: 15, a1: ['Удар молотом и срез хода', '1 цель • -15% ход', 2.1], a2: ['Раскол Плит', 'AOE и -60% DEF', 'AOE • -60% DEF', 2.15, 'ALL_ENEMIES', { type: 'DEF_DOWN', turns: 2, chance: 85, isDebuff: true }], a3: ['Оглушающий Гром', 'Урон и стан', '1 цель • Стан', 3.3, 'SINGLE_ENEMY', { type: 'STUN', turns: 1, chance: 80, isDebuff: true }], ex: { tmChange: -15 } },
-  { id: 'seraph', name: 'Серафим', role: 'Лекарь', pName: 'Светлый покров', pHint: '+15% хил', rarity: 'EPIC', aff: 'MAGIC', model: 'SERAPH', hp: 3050, atk: 180, def: 175, spd: 106, cr: 22, cd: 60, acc: 30, res: 35, pen: 5, pois: 0, boss: 12, ctrl: 10, a1: ['Удар и хил раненого', '1 цель • Хил 12%', 1.95], a2: ['Волна Исцеления', 'Хил 20% + ATK', 'Всем • Хил+ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }], a3: ['Ритм Потока', '+22% ход + SPD', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }], ex: { healPercent: 12 } },
-  { id: 'nix', name: 'Никс', role: 'Подрывник ядов', pName: 'Детонация', pHint: 'Взрывает яды', rarity: 'EPIC', aff: 'SPIRIT', model: 'NIX', hp: 2550, atk: 245, def: 150, spd: 103, cr: 28, cd: 68, acc: 45, res: 20, pen: 8, pois: 18, boss: 16, ctrl: 12, a1: ['Удар с Ядом', '1 цель • Яд', 2.0], a2: ['Взрыв Реагента', 'Взрывает яды цели', '1 цель • Взрыв', 2.45, 'SINGLE_ENEMY', undefined], a3: ['Туман Алхимии', 'AOE и Яд всем', 'AOE • Яд', 1.85, 'ALL_ENEMIES', { type: 'POISON', turns: 2, chance: 80, isDebuff: true }], ex: { applyEffect: { type: 'POISON', turns: 2, chance: 80, isDebuff: true }, detonatePoisons: true } },
-  { id: 'bastion', name: 'Бастион', role: 'Щитовик', pName: 'Каменный оплот', pHint: 'Щит при своём ходе', rarity: 'EPIC', aff: 'FORCE', model: 'BASTION', hp: 3250, atk: 185, def: 210, spd: 97, cr: 20, cd: 58, acc: 30, res: 35, pen: 10, pois: 0, boss: 15, ctrl: 10, a1: ['Удар щитом и срез хода', '1 цель • -15% ход', 2.0], a2: ['Купол Крепости', 'Щит 24% HP всем', 'Всем • Щит 24%', 0, 'ALL_ALLIES', { type: 'SHIELD', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 24 }], a3: ['Стена Боя', 'Щит 20% + ATK', 'Всем • Щит+ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 20 }], ex: { tmChange: -15 } },
-  { id: 'e_vanguard', name: 'Авангард Грей', role: 'Боец', pName: 'Натиск', pHint: '+12% крит', rarity: 'EPIC', aff: 'FORCE', model: 'BORG', hp: 2800, atk: 230, def: 175, spd: 104, cr: 34, cd: 70, acc: 35, res: 25, pen: 14, pois: 0, boss: 14, ctrl: 10, a1: ['Выпад клинком', '1 цель', 2.15], a2: ['Прорыв Строя', 'Удар и -DEF', '1 цель • -DEF', 2.85, 'SINGLE_ENEMY', { type: 'DEF_DOWN', turns: 2, chance: 80, isDebuff: true }], a3: ['Ураганный Удар', 'AOE урон', 'AOE • Урон', 2.1, 'ALL_ENEMIES', undefined] },
-  { id: 'e_viper', name: 'Гадюка Сильвия', role: 'Ядовик', pName: 'Смертельный яд', pHint: '+15% урон ядов', rarity: 'EPIC', aff: 'SPIRIT', model: 'VEX', hp: 2500, atk: 250, def: 145, spd: 105, cr: 30, cd: 70, acc: 50, res: 20, pen: 8, pois: 16, boss: 15, ctrl: 12, a1: ['Быстрый укол', '1 цель • Яд', 2.05], a2: ['Ядовитый Веер', 'AOE и Яд всем', 'AOE • Яд', 1.9, 'ALL_ENEMIES', { type: 'POISON', turns: 2, chance: 80, isDebuff: true }], a3: ['Укус Кобры', 'Сильный яд в цель', '1 цель • Яд', 3.1, 'SINGLE_ENEMY', { type: 'POISON', turns: 2, chance: 85, isDebuff: true }] },
-  { id: 'e_warden', name: 'Страж Рун Маркус', role: 'Контроллер', pName: 'Печать', pHint: '+15 меткости контроля', rarity: 'EPIC', aff: 'VOID', model: 'MORT', hp: 2700, atk: 235, def: 170, spd: 103, cr: 28, cd: 68, acc: 45, res: 25, pen: 10, pois: 0, boss: 12, ctrl: 18, a1: ['Удар и срез хода', '1 цель • -15% ход', 2.0], a2: ['Разлом Защиты', 'AOE и -DEF', 'AOE • -DEF', 2.0, 'ALL_ENEMIES', { type: 'DEF_DOWN', turns: 2, chance: 80, isDebuff: true }], a3: ['Шок Рун', 'AOE с шансом стана', 'AOE • Стан', 2.15, 'ALL_ENEMIES', { type: 'STUN', turns: 1, chance: 70, isDebuff: true }], ex: { tmChange: -15 } },
-  { id: 'e_oracle', name: 'Ведунья Астра', role: 'Заливщик', pName: 'Поток маны', pHint: '+5 SPD', rarity: 'EPIC', aff: 'MAGIC', model: 'SERAPH', hp: 2750, atk: 195, def: 165, spd: 108, cr: 25, cd: 62, acc: 35, res: 30, pen: 6, pois: 0, boss: 12, ctrl: 10, a1: ['Удар и хил', '1 цель • Хил 10%', 1.9], a2: ['Ускорение', '+SPD команде', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }], a3: ['Волна Духа', '+22% ход + ATK', 'Всем • +ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }], ex: { healPercent: 10 } },
-  { id: 'e_reaper', name: 'Клинок Тьмы Рен', role: 'ДД', pName: 'Жажда крови', pHint: '+15% крит. урон', rarity: 'EPIC', aff: 'VOID', model: 'KELVIN', hp: 2450, atk: 265, def: 145, spd: 102, cr: 35, cd: 75, acc: 25, res: 20, pen: 15, pois: 0, boss: 16, ctrl: 5, a1: ['Стремительный удар', '1 цель', 2.25], a2: ['Тёмный Выпад', 'Сильный удар', '1 цель • Урон', 3.35, 'SINGLE_ENEMY', undefined], a3: ['Вихрь Клинков', 'AOE урон', 'AOE • Урон', 2.2, 'ALL_ENEMIES', undefined] },
-  { id: 'e_aegis', name: 'Хранитель Торн', role: 'Щитовик', pName: 'Оплот', pHint: '+20 сопрот.', rarity: 'EPIC', aff: 'FORCE', model: 'BASTION', hp: 3150, atk: 180, def: 205, spd: 98, cr: 20, cd: 58, acc: 30, res: 40, pen: 10, pois: 0, boss: 15, ctrl: 10, a1: ['Удар щитом', '1 цель', 1.95], a2: ['Сфера Защиты', 'Щит 24% HP всем', 'Всем • Щит 24%', 0, 'ALL_ALLIES', { type: 'SHIELD', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 24 }], a3: ['Крепкий Строй', 'Щит 20% + ATK', 'Всем • Щит+ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 20 }] },
-  { id: 'e_paladin', name: 'Паладин Дарион', role: 'Боец', pName: 'Светлый меч', pHint: '+12% по боссам', rarity: 'EPIC', aff: 'FORCE', model: 'BORG', hp: 2900, atk: 225, def: 185, spd: 101, cr: 28, cd: 66, acc: 35, res: 28, pen: 14, pois: 0, boss: 16, ctrl: 10, a1: ['Удар клинком', '1 цель', 2.1], a2: ['Карающий Удар', 'Урон и -DEF', '1 цель • -DEF', 2.8, 'SINGLE_ENEMY', { type: 'DEF_DOWN', turns: 2, chance: 80, isDebuff: true }], a3: ['Праведный Гнев', 'AOE урон', 'AOE • Урон', 2.05, 'ALL_ENEMIES', undefined] },
-  { id: 'e_alchemist', name: 'Алхимик Зел', role: 'Ядовик', pName: 'Реактив', pHint: '+14% урон ядов', rarity: 'EPIC', aff: 'SPIRIT', model: 'NIX', hp: 2520, atk: 242, def: 148, spd: 104, cr: 28, cd: 68, acc: 48, res: 22, pen: 8, pois: 15, boss: 15, ctrl: 12, a1: ['Бросок колбы', '1 цель • Яд', 2.0], a2: ['Кислотный Дождь', 'AOE и Яд всем', 'AOE • Яд', 1.85, 'ALL_ENEMIES', { type: 'POISON', turns: 2, chance: 78, isDebuff: true }], a3: ['Токсичный Выброс', 'Сильный яд в цель', '1 цель • Яд', 3.0, 'SINGLE_ENEMY', { type: 'POISON', turns: 2, chance: 85, isDebuff: true }] },
-  { id: 'e_chanter', name: 'Певец Бури Эл', role: 'Заливщик', pName: 'Ритм', pHint: '+6 SPD', rarity: 'EPIC', aff: 'MAGIC', model: 'VALKYR', hp: 2780, atk: 192, def: 168, spd: 109, cr: 25, cd: 62, acc: 35, res: 30, pen: 6, pois: 0, boss: 12, ctrl: 10, a1: ['Выпад клинка', '1 цель', 1.95], a2: ['Попутный Ветер', '+SPD команде', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }], a3: ['Гимн Битвы', '+22% ход + ATK', 'Всем • +ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }] },
-  { id: 'e_sentinel', name: 'Страж Тени Век', role: 'Контроллер', pName: 'Оковы', pHint: '+15 меткости контроля', rarity: 'EPIC', aff: 'VOID', model: 'MORT', hp: 2680, atk: 232, def: 168, spd: 102, cr: 28, cd: 68, acc: 46, res: 25, pen: 10, pois: 0, boss: 12, ctrl: 18, a1: ['Взмах косы', '1 цель', 2.0], a2: ['Ослабление', 'AOE и -DEF', 'AOE • -DEF', 2.0, 'ALL_ENEMIES', { type: 'DEF_DOWN', turns: 2, chance: 78, isDebuff: true }], a3: ['Паралич', 'AOE с шансом стана', 'AOE • Стан', 2.1, 'ALL_ENEMIES', { type: 'STUN', turns: 1, chance: 70, isDebuff: true }] },
-  { id: 'e_duelist', name: 'Клинок Зари Кай', role: 'ДД', pName: 'Прорыв', pHint: '+14% пробой', rarity: 'EPIC', aff: 'SPIRIT', model: 'KELVIN', hp: 2480, atk: 260, def: 146, spd: 104, cr: 34, cd: 74, acc: 25, res: 20, pen: 14, pois: 0, boss: 15, ctrl: 5, a1: ['Быстрый разрез', '1 цель', 2.2], a2: ['Смертельный Выпад', 'Сильный удар', '1 цель • Урон', 3.3, 'SINGLE_ENEMY', undefined], a3: ['Буря Клинков', 'AOE урон', 'AOE • Урон', 2.15, 'ALL_ENEMIES', undefined] },
-  { id: 'e_priestess', name: 'Жрица Луны Луна', role: 'Лекарь', pName: 'Лунный свет', pHint: '+14% хил', rarity: 'EPIC', aff: 'MAGIC', model: 'SERAPH', hp: 3000, atk: 182, def: 174, spd: 105, cr: 22, cd: 60, acc: 30, res: 36, pen: 5, pois: 0, boss: 12, ctrl: 10, a1: ['Светлый удар', '1 цель', 1.9], a2: ['Лунная Волна', 'Хил 20% + ATK', 'Всем • Хил+ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }], a3: ['Прилив', '+22% ход + SPD', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }] },
-  { id: 'e_goliath', name: 'Голиаф Брут', role: 'Щитовик', pName: 'Камень', pHint: '+12% по боссам', rarity: 'EPIC', aff: 'FORCE', model: 'BASTION', hp: 3200, atk: 184, def: 208, spd: 96, cr: 20, cd: 58, acc: 30, res: 35, pen: 10, pois: 0, boss: 15, ctrl: 10, a1: ['Удар щитом', '1 цель', 1.95], a2: ['Броня Голиафа', 'Щит 24% HP всем', 'Всем • Щит 24%', 0, 'ALL_ALLIES', { type: 'SHIELD', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 24 }], a3: ['Несломимость', 'Щит 20% + ATK', 'Всем • Щит+ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 20 }] },
-  { id: 'e_stalker', name: 'Охотник Тьмы Фен', role: 'Контроллер', pName: 'Засада', pHint: '+14 меткости контроля', rarity: 'EPIC', aff: 'VOID', model: 'VEX', hp: 2620, atk: 238, def: 162, spd: 105, cr: 30, cd: 70, acc: 45, res: 22, pen: 12, pois: 0, boss: 13, ctrl: 16, a1: ['Выпад клинком', '1 цель', 2.05], a2: ['Ослабление цели', 'Вешает -DEF', '1 цель • -DEF', 2.75, 'SINGLE_ENEMY', { type: 'DEF_DOWN', turns: 2, chance: 80, isDebuff: true }], a3: ['Оглушающий Бросок', 'Шанс стана', '1 цель • Стан', 3.15, 'SINGLE_ENEMY', { type: 'STUN', turns: 1, chance: 75, isDebuff: true }] },
-  { id: 'e_berserker', name: 'Берсерк Ульф', role: 'Боец', pName: 'Ярость', pHint: '+14% пробой', rarity: 'EPIC', aff: 'FORCE', model: 'BORG', hp: 2820, atk: 235, def: 172, spd: 103, cr: 34, cd: 72, acc: 32, res: 24, pen: 14, pois: 0, boss: 15, ctrl: 8, a1: ['Яростный удар', '1 цель', 2.15], a2: ['Раскол', 'Вешает -DEF', '1 цель • -DEF', 2.8, 'SINGLE_ENEMY', { type: 'DEF_DOWN', turns: 2, chance: 78, isDebuff: true }], a3: ['Кровавая Буря', 'AOE урон', 'AOE • Урон', 2.1, 'ALL_ENEMIES', undefined] },
-  { id: 'e_mycologist', name: 'Миколог Спор', role: 'Ядовик', pName: 'Спороносец', pHint: '+15% урон ядов', rarity: 'EPIC', aff: 'SPIRIT', model: 'NIX', hp: 2540, atk: 246, def: 148, spd: 102, cr: 28, cd: 68, acc: 48, res: 20, pen: 8, pois: 16, boss: 15, ctrl: 12, a1: ['Токсичный укол', '1 цель • Яд', 2.0], a2: ['Облако Яда', 'AOE и Яд всем', 'AOE • Яд', 1.85, 'ALL_ENEMIES', { type: 'POISON', turns: 2, chance: 80, isDebuff: true }], a3: ['Смертельная Доза', 'Сильный яд в цель', '1 цель • Яд', 3.05, 'SINGLE_ENEMY', { type: 'POISON', turns: 2, chance: 85, isDebuff: true }] },
-
-  // ================= ЛЕГЕНДАРНЫЕ (16 героев) =================
-  { id: 'valkyr', name: 'Валькир', role: 'Заливщик', pName: 'Крыло ветра', pHint: '+10% ход союзнику', rarity: 'LEGENDARY', aff: 'MAGIC', model: 'VALKYR', hp: 3650, atk: 295, def: 235, spd: 115, cr: 35, cd: 80, acc: 45, res: 35, pen: 14, pois: 0, boss: 22, ctrl: 18, a1: ['Выпад копьём и хил', '1 цель • Хил 14%', 2.45], a2: ['Попутный Вихрь', '+SPD команде', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }], a3: ['Горн Штурма', '+22% ход + ATK', 'Всем • +ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }], ex: { healPercent: 14 } },
-  { id: 'vex', name: 'Векс', role: 'Ядовик', pName: 'Токсин в крови', pHint: '+25% яды по -DEF', rarity: 'LEGENDARY', aff: 'SPIRIT', model: 'VEX', hp: 3350, atk: 355, def: 205, spd: 108, cr: 38, cd: 85, acc: 65, res: 25, pen: 16, pois: 25, boss: 25, ctrl: 20, a1: ['Порез с Ядом', '1 цель • Яд', 2.4], a2: ['Тёмный Шлейф', 'AOE и Яд всем', 'AOE • Яд', 2.25, 'ALL_ENEMIES', { type: 'POISON', turns: 2, chance: 88, isDebuff: true }], a3: ['Тройной Укол', 'Сильный яд в цель', '1 цель • Яд', 3.85, 'SINGLE_ENEMY', { type: 'POISON', turns: 2, chance: 90, isDebuff: true }] },
-  { id: 'kelvin', name: 'Кельвин', role: 'Нюкер / ДД', pName: 'Тёмный резонанс', pHint: '+20% по -DEF', rarity: 'LEGENDARY', aff: 'VOID', model: 'KELVIN', hp: 3300, atk: 395, def: 210, spd: 105, cr: 48, cd: 100, acc: 35, res: 25, pen: 22, pois: 0, boss: 28, ctrl: 10, a1: ['Кромсающий удар', '1 цель • ДД', 2.75], a2: ['Казнь Бездны', 'Взрывной удар', '1 цель • Взрыв', 4.25, 'SINGLE_ENEMY', undefined], a3: ['Буря Клинков', 'Масс-урон всем', 'AOE • Масс-урон', 2.55, 'ALL_ENEMIES', undefined] },
-  { id: 'mort', name: 'Морт', role: 'Контроллер / ДД', pName: 'Жнец темпа', pHint: '+10% ход при крите', rarity: 'LEGENDARY', aff: 'VOID', model: 'MORT', hp: 3500, atk: 360, def: 225, spd: 109, cr: 40, cd: 90, acc: 60, res: 30, pen: 18, pois: 0, boss: 24, ctrl: 26, a1: ['Взмах косы и срез', '1 цель • -15% ход', 2.5], a2: ['Проклятие Брони', 'AOE и -60% DEF', 'AOE • -60% DEF', 2.35, 'ALL_ENEMIES', { type: 'DEF_DOWN', turns: 2, chance: 88, isDebuff: true }], a3: ['Волна Ужаса', 'AOE и стан', 'AOE • Стан', 2.6, 'ALL_ENEMIES', { type: 'STUN', turns: 1, chance: 80, isDebuff: true }], ex: { tmChange: -15 } },
-  { id: 'l_titan', name: 'Титан Краг', role: 'Разлом брони', pName: 'Сейсмика', pHint: '+15% по -DEF', rarity: 'LEGENDARY', aff: 'FORCE', model: 'BORG', hp: 3900, atk: 335, def: 270, spd: 101, cr: 35, cd: 82, acc: 55, res: 35, pen: 20, pois: 0, boss: 25, ctrl: 22, a1: ['Удар молотом', '1 цель', 2.5], a2: ['Раскол Горы', 'AOE и -60% DEF', 'AOE • -60% DEF', 2.35, 'ALL_ENEMIES', { type: 'DEF_DOWN', turns: 2, chance: 90, isDebuff: true }], a3: ['Сокрушение Титана', 'Удар и стан', '1 цель • Стан', 4.0, 'SINGLE_ENEMY', { type: 'STUN', turns: 1, chance: 85, isDebuff: true }] },
-  { id: 'l_archon', name: 'Архонт Люмен', role: 'Лекарь', pName: 'Сияние жизни', pHint: '+20% хил', rarity: 'LEGENDARY', aff: 'MAGIC', model: 'SERAPH', hp: 4100, atk: 275, def: 245, spd: 110, cr: 30, cd: 75, acc: 45, res: 45, pen: 12, pois: 0, boss: 22, ctrl: 16, a1: ['Удар и хил 15%', '1 цель • Хил 15%', 2.3], a2: ['Благодать Света', 'Хил 24% + ATK', 'Всем • Хил+ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }], a3: ['Аура Потока', '+22% ход + SPD', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }], ex: { healPercent: 15 } },
-  { id: 'l_basilisk', name: 'Василиск Зорг', role: 'Ядовик', pName: 'Токсин', pHint: '+22% урон ядов', rarity: 'LEGENDARY', aff: 'SPIRIT', model: 'NIX', hp: 3450, atk: 350, def: 215, spd: 106, cr: 35, cd: 82, acc: 65, res: 30, pen: 15, pois: 22, boss: 24, ctrl: 18, a1: ['Удар с Ядом', '1 цель • Яд', 2.4], a2: ['Ядовитая Буря', 'AOE и Яд всем', 'AOE • Яд', 2.25, 'ALL_ENEMIES', { type: 'POISON', turns: 2, chance: 88, isDebuff: true }], a3: ['Парализующий Укус', 'Сильный яд в цель', '1 цель • Яд', 3.7, 'SINGLE_ENEMY', { type: 'POISON', turns: 2, chance: 90, isDebuff: true }] },
-  { id: 'l_citadel', name: 'Цитадель Брон', role: 'Щитовик', pName: 'Непробиваемый', pHint: 'Щит при ходе', rarity: 'LEGENDARY', aff: 'FORCE', model: 'BASTION', hp: 4300, atk: 270, def: 285, spd: 100, cr: 28, cd: 72, acc: 45, res: 45, pen: 15, pois: 0, boss: 24, ctrl: 16, a1: ['Удар щитом и срез', '1 цель • -15% ход', 2.35], a2: ['Бастион Света', 'Щит 28% HP всем', 'Всем • Щит 28%', 0, 'ALL_ALLIES', { type: 'SHIELD', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 28 }], a3: ['Эгида Войны', 'Щит 24% + ATK', 'Всем • Щит+ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 24 }], ex: { tmChange: -15 } },
-  { id: 'l_zephyr_lord', name: 'Повелитель Ветра Аэон', role: 'Заливщик', pName: 'Сверхскорость', pHint: '+6 SPD', rarity: 'LEGENDARY', aff: 'MAGIC', model: 'VALKYR', hp: 3550, atk: 310, def: 230, spd: 116, cr: 38, cd: 85, acc: 50, res: 35, pen: 15, pois: 0, boss: 22, ctrl: 18, a1: ['Выпад и хил 12%', '1 цель • Хил 12%', 2.4], a2: ['Попутный Шторм', '+SPD команде', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }], a3: ['Разгон Бури', '+22% ход + ATK', 'Всем • +ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }], ex: { healPercent: 12 } },
-  { id: 'l_shadow_king', name: 'Владыка Тьмы Нокс', role: 'Нюкер / ДД', pName: 'Пожиратель', pHint: '+20% по -DEF', rarity: 'LEGENDARY', aff: 'VOID', model: 'KELVIN', hp: 3400, atk: 385, def: 215, spd: 107, cr: 45, cd: 98, acc: 45, res: 30, pen: 21, pois: 0, boss: 27, ctrl: 12, a1: ['Тёмный разрез', '1 цель', 2.7], a2: ['Удар Бездны', 'Мощный удар', '1 цель • Урон', 4.15, 'SINGLE_ENEMY', undefined], a3: ['Затмение', 'Масс-урон всем', 'AOE • Масс-урон', 2.5, 'ALL_ENEMIES', undefined] },
-  { id: 'l_ignis', name: 'Пиромант Игнис', role: 'ДД', pName: 'Пламя', pHint: '+22% по боссам', rarity: 'LEGENDARY', aff: 'FORCE', model: 'KELVIN', hp: 3380, atk: 378, def: 212, spd: 106, cr: 44, cd: 96, acc: 40, res: 28, pen: 20, pois: 0, boss: 26, ctrl: 10, a1: ['Огненный выпад', '1 цель', 2.65], a2: ['Вспышка Ярости', 'Сильный удар', '1 цель • Урон', 4.05, 'SINGLE_ENEMY', undefined], a3: ['Метеоритный Шторм', 'Масс-урон всем', 'AOE • Масс-урон', 2.5, 'ALL_ENEMIES', undefined] },
-  { id: 'l_sylph', name: 'Сильфа Лиара', role: 'Заливщик', pName: 'Бриз', pHint: '+10% ход союзнику', rarity: 'LEGENDARY', aff: 'MAGIC', model: 'VALKYR', hp: 3600, atk: 292, def: 232, spd: 115, cr: 36, cd: 82, acc: 48, res: 36, pen: 14, pois: 0, boss: 22, ctrl: 18, a1: ['Выпад и хил 12%', '1 цель • Хил 12%', 2.35], a2: ['Попутный Поток', '+SPD команде', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }], a3: ['Шквал Темпа', '+22% ход + ATK', 'Всем • +ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }], ex: { healPercent: 12 } },
-  { id: 'l_cobra_king', name: 'Король Змей Висп', role: 'Ядовик', pName: 'Отрава', pHint: '+24% урон ядов', rarity: 'LEGENDARY', aff: 'SPIRIT', model: 'NIX', hp: 3420, atk: 352, def: 210, spd: 107, cr: 36, cd: 84, acc: 65, res: 28, pen: 15, pois: 24, boss: 25, ctrl: 20, a1: ['Укус с Ядом', '1 цель • Яд', 2.4], a2: ['Ядовитый Шлейф', 'AOE и Яд всем', 'AOE • Яд', 2.25, 'ALL_ENEMIES', { type: 'POISON', turns: 2, chance: 88, isDebuff: true }], a3: ['Смертельный Яд', 'Сильный яд в цель', '1 цель • Яд', 3.75, 'SINGLE_ENEMY', { type: 'POISON', turns: 2, chance: 90, isDebuff: true }] },
-  { id: 'l_dreadnought', name: 'Дредноут Кор', role: 'Разлом брони', pName: 'Таран', pHint: '+20% пробой', rarity: 'LEGENDARY', aff: 'FORCE', model: 'BORG', hp: 3950, atk: 332, def: 272, spd: 100, cr: 35, cd: 80, acc: 55, res: 35, pen: 20, pois: 0, boss: 25, ctrl: 20, a1: ['Удар тараном', '1 цель', 2.45], a2: ['Раскол Брони', 'AOE и -60% DEF', 'AOE • -60% DEF', 2.35, 'ALL_ENEMIES', { type: 'DEF_DOWN', turns: 2, chance: 88, isDebuff: true }], a3: ['Гром Битвы', 'Удар и стан', '1 цель • Стан', 3.9, 'SINGLE_ENEMY', { type: 'STUN', turns: 1, chance: 85, isDebuff: true }] },
-  { id: 'l_seraph_dawn', name: 'Вестник Зари Аврора', role: 'Лекарь', pName: 'Рассвет', pHint: '+20% хил', rarity: 'LEGENDARY', aff: 'MAGIC', model: 'SERAPH', hp: 4050, atk: 278, def: 242, spd: 110, cr: 30, cd: 76, acc: 45, res: 45, pen: 12, pois: 0, boss: 22, ctrl: 16, a1: ['Удар и хил 14%', '1 цель • Хил 14%', 2.3], a2: ['Свет Зари', 'Хил 24% + ATK', 'Всем • Хил+ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }], a3: ['Поток Света', '+22% ход + SPD', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }], ex: { healPercent: 14 } },
-  { id: 'l_phantom', name: 'Фантом Драк', role: 'Контроллер / ДД', pName: 'Призрак', pHint: '+24 меткости контроля', rarity: 'LEGENDARY', aff: 'VOID', model: 'MORT', hp: 3480, atk: 362, def: 220, spd: 109, cr: 40, cd: 90, acc: 62, res: 30, pen: 18, pois: 0, boss: 24, ctrl: 24, a1: ['Удар и срез хода', '1 цель • -15% ход', 2.5], a2: ['Проклятие Тьмы', 'AOE и -60% DEF', 'AOE • -60% DEF', 2.35, 'ALL_ENEMIES', { type: 'DEF_DOWN', turns: 2, chance: 88, isDebuff: true }], a3: ['Кошмар', 'AOE и стан', 'AOE • Стан', 2.55, 'ALL_ENEMIES', { type: 'STUN', turns: 1, chance: 80, isDebuff: true }] },
-
-  // ================= МИФИЧЕСКИЕ (10 героев) =================
-  { id: 'm_sovereign', name: 'Владыка Бездны Кайрос', role: 'Мифический ДД', pName: 'Абсолютный разлом', pHint: '+30% по -DEF', rarity: 'MYTHIC', aff: 'VOID', model: 'KELVIN', hp: 4800, atk: 520, def: 310, spd: 118, cr: 55, cd: 125, acc: 70, res: 45, pen: 30, pois: 0, boss: 38, ctrl: 25, a1: ['Кара Бездны', '1 цель • Миф-ДД', 3.2], a2: ['Приговор Судьбы', 'Взрывной удар', '1 цель • Взрыв', 5.0, 'SINGLE_ENEMY', undefined], a3: ['Катаклизм Бездны', 'Сокрушительный AOE', 'AOE • Миф-урон', 3.15, 'ALL_ENEMIES', undefined] },
-  { id: 'm_seraph_god', name: 'Серафим Восходящий', role: 'Мифический Саппорт', pName: 'Божественный поток', pHint: '+25% хил и щиты', rarity: 'MYTHIC', aff: 'MAGIC', model: 'SERAPH', hp: 5300, atk: 390, def: 330, spd: 122, cr: 40, cd: 95, acc: 65, res: 60, pen: 18, pois: 0, boss: 32, ctrl: 28, a1: ['Светлый удар и хил', '1 цель • Хил 18%', 2.8], a2: ['Небесное Исцеление', 'Хил 28% + ATK', 'Всем • Хил+ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }], a3: ['Звёздный Разгон', '+22% ход + SPD', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }], ex: { healPercent: 18 } },
-  { id: 'm_colossus', name: 'Колосс Судьбы Магнус', role: 'Мифический Разлом / Танк', pName: 'Несокрушимость', pHint: '+20% дебаффы', rarity: 'MYTHIC', aff: 'FORCE', model: 'BORG', hp: 5400, atk: 460, def: 365, spd: 112, cr: 45, cd: 105, acc: 75, res: 50, pen: 28, pois: 0, boss: 35, ctrl: 32, a1: ['Молот и срез хода', '1 цель • -15% ход', 2.9], a2: ['Крушение Твердынь', 'AOE и -60% DEF', 'AOE • -60% DEF', 2.85, 'ALL_ENEMIES', { type: 'DEF_DOWN', turns: 2, chance: 95, isDebuff: true }], a3: ['Громовой Приговор', 'Удар и стан', '1 цель • Стан', 4.6, 'SINGLE_ENEMY', { type: 'STUN', turns: 1, chance: 90, isDebuff: true }], ex: { tmChange: -15 } },
-  { id: 'm_hydra_venom', name: 'Гидра Токсинов Вайпер', role: 'Мифический Ядовик', pName: 'Вечный яд', pHint: '+30% урон ядов', rarity: 'MYTHIC', aff: 'SPIRIT', model: 'NIX', hp: 4700, atk: 485, def: 295, spd: 116, cr: 45, cd: 110, acc: 80, res: 45, pen: 22, pois: 35, boss: 36, ctrl: 28, a1: ['Смертельный укол', '1 цель • Яд', 2.85], a2: ['Ядовитый Катаклизм', 'AOE и Яд всем', 'AOE • Яд', 2.75, 'ALL_ENEMIES', { type: 'POISON', turns: 2, chance: 95, isDebuff: true }], a3: ['Взрывная Склянка', 'Сильный яд в цель', '1 цель • Яд', 4.3, 'SINGLE_ENEMY', { type: 'POISON', turns: 2, chance: 95, isDebuff: true }] },
-  { id: 'm_aegis_god', name: 'Страж Вечности Эгида', role: 'Мифический Щитовик', pName: 'Вечный купол', pHint: 'Щит при своём ходе', rarity: 'MYTHIC', aff: 'FORCE', model: 'BASTION', hp: 5600, atk: 385, def: 375, spd: 110, cr: 38, cd: 95, acc: 60, res: 60, pen: 22, pois: 0, boss: 34, ctrl: 25, a1: ['Щит и срез хода', '1 цель • -15% ход', 2.75], a2: ['Купол Бессмертия', 'Щит 32% HP всем', 'Всем • Щит 32%', 0, 'ALL_ALLIES', { type: 'SHIELD', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 32 }], a3: ['Стена Миров', 'Щит 26% + ATK', 'Всем • Щит+ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 26 }], ex: { tmChange: -15 } },
-  { id: 'm_reaper_lord', name: 'Повелитель Жнецов Танатос', role: 'Мифический Контроллер', pName: 'Пожиратель темпа', pHint: '+12% ход при крите', rarity: 'MYTHIC', aff: 'VOID', model: 'MORT', hp: 4900, atk: 495, def: 315, spd: 119, cr: 50, cd: 118, acc: 75, res: 50, pen: 26, pois: 0, boss: 36, ctrl: 35, a1: ['Взмах косы и срез', '1 цель • -15% ход', 3.0], a2: ['Раскол Душ', 'AOE и -60% DEF', 'AOE • -60% DEF', 2.85, 'ALL_ENEMIES', { type: 'DEF_DOWN', turns: 2, chance: 95, isDebuff: true }], a3: ['Жатва Ужаса', 'AOE и стан', 'AOE • Стан', 3.05, 'ALL_ENEMIES', { type: 'STUN', turns: 1, chance: 88, isDebuff: true }], ex: { tmChange: -15 } },
-  { id: 'm_valkyr_empress', name: 'Императрица Бурь Фрея', role: 'Мифический Заливщик', pName: 'Власть ветра', pHint: '+12% ход союзнику', rarity: 'MYTHIC', aff: 'MAGIC', model: 'VALKYR', hp: 4950, atk: 455, def: 320, spd: 124, cr: 46, cd: 108, acc: 70, res: 52, pen: 22, pois: 0, boss: 34, ctrl: 28, a1: ['Копьё бури и хил', '1 цель • Хил 16%', 2.95], a2: ['Штормовой Поток', '+SPD команде', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }], a3: ['Горн Империи', '+22% ход + ATK', 'Всем • +ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }], ex: { healPercent: 16 } },
-  { id: 'm_abyss_titan', name: 'Титан Тьмы Моргарот', role: 'Мифический ДД', pName: 'Разрушитель', pHint: '+35% по боссам', rarity: 'MYTHIC', aff: 'VOID', model: 'KELVIN', hp: 4850, atk: 530, def: 305, spd: 117, cr: 54, cd: 126, acc: 68, res: 45, pen: 32, pois: 0, boss: 40, ctrl: 20, a1: ['Удар Бездны', '1 цель • Миф-ДД', 3.25], a2: ['Казнь Титана', 'Взрывной удар', '1 цель • Взрыв', 5.1, 'SINGLE_ENEMY', undefined], a3: ['Раскол Мира', 'Сокрушительный AOE', 'AOE • Миф-урон', 3.2, 'ALL_ENEMIES', undefined] },
-  { id: 'm_plague_god', name: 'Бог Чумы Мортис', role: 'Мифический Ядовик', pName: 'Мор', pHint: '+35% урон ядов', rarity: 'MYTHIC', aff: 'SPIRIT', model: 'NIX', hp: 4750, atk: 490, def: 298, spd: 116, cr: 45, cd: 112, acc: 80, res: 45, pen: 22, pois: 36, boss: 36, ctrl: 28, a1: ['Чумной выпад', '1 цель • Яд', 2.85], a2: ['Пандемия', 'AOE и Яд всем', 'AOE • Яд', 2.75, 'ALL_ENEMIES', { type: 'POISON', turns: 2, chance: 95, isDebuff: true }], a3: ['Взрыв Чумы', 'Сильный яд в цель', '1 цель • Яд', 4.35, 'SINGLE_ENEMY', { type: 'POISON', turns: 2, chance: 95, isDebuff: true }] },
-  { id: 'm_sun_warden', name: 'Солнечный Страж Гелиос', role: 'Мифический Щитовик', pName: 'Солнечный щит', pHint: 'Щит при своём ходе', rarity: 'MYTHIC', aff: 'FORCE', model: 'BASTION', hp: 5550, atk: 395, def: 370, spd: 112, cr: 40, cd: 98, acc: 62, res: 58, pen: 24, pois: 0, boss: 35, ctrl: 25, a1: ['Удар солнца', '1 цель • -15% ход', 2.8], a2: ['Солнечный Купол', 'Щит 32% HP всем', 'Всем • Щит 32%', 0, 'ALL_ALLIES', { type: 'SHIELD', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 32 }], a3: ['Сияние Битвы', 'Щит 26% + ATK', 'Всем • Щит+ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 26 }], ex: { tmChange: -15 } }
+const ARCHETYPES: ArchetypeDef[] = [
+  {
+    role: 'Разлом брони',
+    pName: 'Тяжёлый шаг',
+    pHint: '+15% шанс дебаффов',
+    aff: 'FORCE',
+    model: 'BORG',
+    auraType: 'ATK_PCT',
+    auraValue: 12,
+    auraLabel: 'Аура: +12% ATK команде',
+    hp: 1950,
+    atk: 145,
+    def: 130,
+    spd: 98,
+    cr: 22,
+    cd: 58,
+    acc: 25,
+    res: 18,
+    pen: 10,
+    pois: 0,
+    boss: 10,
+    ctrl: 10,
+    a1: ['Удар молотом и срез хода', '1 цель • -15% ход', 1.95],
+    a2: ['Раскол Плит', 'AOE и -60% DEF', 'AOE • -60% DEF', 2.0, 'ALL_ENEMIES', { type: 'DEF_DOWN', turns: 2, chance: 78, isDebuff: true }],
+    a3: ['Оглушающий Гром', 'Урон и стан', '1 цель • Стан', 3.0, 'SINGLE_ENEMY', { type: 'STUN', turns: 1, chance: 72, isDebuff: true }],
+    ex: { tmChange: -15 }
+  },
+  {
+    role: 'Лекарь',
+    pName: 'Светлый покров',
+    pHint: '+15% хил',
+    aff: 'MAGIC',
+    model: 'SERAPH',
+    auraType: 'HP_PCT',
+    auraValue: 14,
+    auraLabel: 'Аура: +14% HP команде',
+    hp: 2100,
+    atk: 125,
+    def: 125,
+    spd: 102,
+    cr: 18,
+    cd: 54,
+    acc: 20,
+    res: 28,
+    pen: 4,
+    pois: 0,
+    boss: 8,
+    ctrl: 8,
+    a1: ['Удар и хил раненого', '1 цель • Хил 12%', 1.8],
+    a2: ['Волна Исцеления', 'Хил 20% + ATK', 'Всем • Хил+ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }],
+    a3: ['Ритм Потока', '+22% ход + SPD', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }],
+    ex: { healPercent: 12 }
+  },
+  {
+    role: 'Ядовик',
+    pName: 'Токсин в крови',
+    pHint: '+20% урон ядов',
+    aff: 'SPIRIT',
+    model: 'NIX',
+    auraType: 'ACC_FLAT',
+    auraValue: 25,
+    auraLabel: 'Аура: +25 ACC команде',
+    hp: 1750,
+    atk: 158,
+    def: 105,
+    spd: 100,
+    cr: 24,
+    cd: 60,
+    acc: 35,
+    res: 18,
+    pen: 6,
+    pois: 16,
+    boss: 12,
+    ctrl: 12,
+    a1: ['Порез с Ядом', '1 цель • Яд', 1.85],
+    a2: ['Тёмный Шлейф', 'AOE и Яд всем', 'AOE • Яд', 1.75, 'ALL_ENEMIES', { type: 'POISON', turns: 2, chance: 76, isDebuff: true }],
+    a3: ['Взрыв Реагента', 'Взрывает яды цели', '1 цель • Взрыв', 2.8, 'SINGLE_ENEMY', { type: 'POISON', turns: 2, chance: 82, isDebuff: true }],
+    ex: { detonatePoisons: true }
+  },
+  {
+    role: 'Щитовик',
+    pName: 'Каменный оплот',
+    pHint: 'Щит при своём ходе',
+    aff: 'FORCE',
+    model: 'BASTION',
+    auraType: 'HP_PCT',
+    auraValue: 16,
+    auraLabel: 'Аура: +16% HP команде',
+    hp: 2250,
+    atk: 125,
+    def: 145,
+    spd: 95,
+    cr: 16,
+    cd: 52,
+    acc: 20,
+    res: 28,
+    pen: 6,
+    pois: 0,
+    boss: 12,
+    ctrl: 8,
+    a1: ['Удар щитом и срез хода', '1 цель • -15% ход', 1.8],
+    a2: ['Купол Крепости', 'Щит 24% HP всем', 'Всем • Щит 24%', 0, 'ALL_ALLIES', { type: 'SHIELD', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 24 }],
+    a3: ['Стена Боя', 'Щит 20% + ATK', 'Всем • Щит+ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false, shieldPercentHp: 20 }],
+    ex: { tmChange: -15 }
+  },
+  {
+    role: 'Заливщик',
+    pName: 'Крыло ветра',
+    pHint: '+10% ход союзнику',
+    aff: 'MAGIC',
+    model: 'VALKYR',
+    auraType: 'SPD_PCT',
+    auraValue: 10,
+    auraLabel: 'Аура: +10% SPD команде',
+    hp: 1850,
+    atk: 140,
+    def: 118,
+    spd: 106,
+    cr: 22,
+    cd: 56,
+    acc: 24,
+    res: 22,
+    pen: 6,
+    pois: 0,
+    boss: 10,
+    ctrl: 10,
+    a1: ['Выпад копьём и хил', '1 цель • Хил 12%', 1.9],
+    a2: ['Попутный Вихрь', '+SPD команде', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }],
+    a3: ['Горн Штурма', '+22% ход + ATK', 'Всем • +ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }],
+    ex: { healPercent: 12 }
+  },
+  {
+    role: 'Нюкер / ДД',
+    pName: 'Тёмный резонанс',
+    pHint: '+20% по -DEF',
+    aff: 'VOID',
+    model: 'KELVIN',
+    auraType: 'ATK_PCT',
+    auraValue: 15,
+    auraLabel: 'Аура: +15% ATK команде',
+    hp: 1700,
+    atk: 175,
+    def: 108,
+    spd: 101,
+    cr: 30,
+    cd: 68,
+    acc: 22,
+    res: 18,
+    pen: 12,
+    pois: 0,
+    boss: 14,
+    ctrl: 6,
+    a1: ['Кромсающий удар', '1 цель • ДД', 2.15],
+    a2: ['Казнь Бездны', 'Взрывной удар', '1 цель • Взрыв', 3.4, 'SINGLE_ENEMY', undefined],
+    a3: ['Буря Клинков', 'Масс-урон всем', 'AOE • Масс-урон', 2.1, 'ALL_ENEMIES', undefined]
+  },
+  {
+    role: 'Контроллер',
+    pName: 'Жнец темпа',
+    pHint: '+10% ход при крите',
+    aff: 'VOID',
+    model: 'MORT',
+    auraType: 'ACC_FLAT',
+    auraValue: 30,
+    auraLabel: 'Аура: +30 ACC команде',
+    hp: 1800,
+    atk: 160,
+    def: 115,
+    spd: 103,
+    cr: 26,
+    cd: 62,
+    acc: 35,
+    res: 20,
+    pen: 9,
+    pois: 0,
+    boss: 12,
+    ctrl: 16,
+    a1: ['Взмах косы и срез', '1 цель • -15% ход', 1.95],
+    a2: ['Проклятие Брони', 'AOE и -60% DEF', 'AOE • -60% DEF', 1.9, 'ALL_ENEMIES', { type: 'DEF_DOWN', turns: 2, chance: 78, isDebuff: true }],
+    a3: ['Волна Ужаса', 'AOE и стан', 'AOE • Стан', 2.05, 'ALL_ENEMIES', { type: 'STUN', turns: 1, chance: 68, isDebuff: true }],
+    ex: { tmChange: -15 }
+  },
+  {
+    role: 'Боец',
+    pName: 'Натиск',
+    pHint: '+12% по боссам',
+    aff: 'SPIRIT',
+    model: 'VEX',
+    auraType: 'SPD_PCT',
+    auraValue: 8,
+    auraLabel: 'Аура: +8% SPD команде',
+    hp: 1780,
+    atk: 162,
+    def: 112,
+    spd: 102,
+    cr: 26,
+    cd: 62,
+    acc: 26,
+    res: 18,
+    pen: 10,
+    pois: 6,
+    boss: 13,
+    ctrl: 10,
+    a1: ['Быстрый выпад', '1 цель', 2.0],
+    a2: ['Прорыв Строя', 'Удар и -DEF', '1 цель • -DEF', 2.6, 'SINGLE_ENEMY', { type: 'DEF_DOWN', turns: 2, chance: 76, isDebuff: true }],
+    a3: ['Шквал Ударов', 'AOE урон', 'AOE • Урон', 1.95, 'ALL_ENEMIES', undefined]
+  }
 ];
 
-export const HERO_CATALOG: HeroTemplate[] = SPECS.map(buildHero);
+const FIRST_NAMES = [
+  'Аэрон', 'Борг', 'Валькир', 'Грей', 'Дарион', 'Зел', 'Игнис', 'Кай', 'Люмен', 'Морт',
+  'Никс', 'Орион', 'Рен', 'Серафим', 'Торн', 'Ульф', 'Фен', 'Хард', 'Цир', 'Эйр',
+  'Брам', 'Вейл', 'Драк', 'Кал', 'Лир', 'Мира', 'Рок', 'Сол', 'Тарн', 'Фрея',
+  'Кайрос', 'Магнус', 'Вайпер', 'Танатос', 'Моргарот', 'Гелиос', 'Нокс', 'Лиара', 'Висп', 'Кор',
+  'Аврора', 'Краг', 'Зорг', 'Брон', 'Астра', 'Эл', 'Век', 'Луна', 'Брут', 'Спор'
+];
+
+const TITLES = [
+  'Железный', 'Светлый', 'Тёмный', 'Буревестник', 'Страж', 'Вестник', 'Клинок', 'Хранитель',
+  'Жнец', 'Повелитель', 'Охотник', 'Странник', 'Воитель', 'Мастер', 'Владыка'
+];
+
+function buildThreeHundredCatalog(): HeroTemplate[] {
+  const list: HeroTemplate[] = [];
+  const plan: { rarity: Rarity; count: number; baseScale: number }[] = [
+    { rarity: 'RARE', count: 60, baseScale: 1.0 },
+    { rarity: 'EPIC', count: 60, baseScale: 1.48 },
+    { rarity: 'LEGENDARY', count: 165, baseScale: 2.05 },
+    { rarity: 'MYTHIC', count: 15, baseScale: 2.85 }
+  ];
+
+  let globalIdx = 0;
+
+  for (const block of plan) {
+    const rInfo = RARITY_LABELS[block.rarity];
+    for (let i = 0; i < block.count; i++) {
+      const arch = ARCHETYPES[(globalIdx + i) % ARCHETYPES.length];
+      const fName = FIRST_NAMES[(globalIdx * 7 + i * 3) % FIRST_NAMES.length];
+      const title = TITLES[(globalIdx * 5 + i) % TITLES.length];
+      const name = `${fName} ${title} ${i + 1}`;
+      const baseId = `${block.rarity.toLowerCase()}_${i + 1}`;
+      const scale = block.baseScale * (1 + (i % 7) * 0.025);
+
+      list.push({
+        baseId,
+        name,
+        role: arch.role,
+        passiveName: arch.pName,
+        passiveHint: arch.pHint,
+        auraLabel: arch.auraLabel,
+        auraType: arch.auraType,
+        auraValue: arch.auraValue,
+        rarity: block.rarity,
+        affinity: arch.aff,
+        model: arch.model,
+        color: rInfo.color,
+        baseHp: Math.round(arch.hp * scale),
+        baseAtk: Math.round(arch.atk * scale),
+        baseDef: Math.round(arch.def * scale),
+        baseSpd: Math.round(arch.spd + (block.rarity === 'MYTHIC' ? 12 : block.rarity === 'LEGENDARY' ? 7 : block.rarity === 'EPIC' ? 3 : 0) + (i % 4)),
+        critRate: Math.min(85, Math.round(arch.cr + (block.rarity === 'MYTHIC' ? 16 : block.rarity === 'LEGENDARY' ? 10 : block.rarity === 'EPIC' ? 5 : 0))),
+        critDmg: Math.round(arch.cd + (block.rarity === 'MYTHIC' ? 40 : block.rarity === 'LEGENDARY' ? 22 : block.rarity === 'EPIC' ? 10 : 0)),
+        acc: Math.round(arch.acc * (1 + (scale - 1) * 0.45)),
+        res: Math.round(arch.res * (1 + (scale - 1) * 0.45)),
+        armorPen: Math.round(arch.pen * scale),
+        poisonPower: Math.round(arch.pois * (block.rarity === 'MYTHIC' ? 1.5 : block.rarity === 'LEGENDARY' ? 1.2 : 1)),
+        bossBonus: Math.round(arch.boss * scale),
+        controlAcc: Math.round(arch.ctrl * scale),
+        skills: sk(
+          arch.a1[0],
+          arch.a1[1],
+          Number((arch.a1[2] * (1 + (scale - 1) * 0.25)).toFixed(2)),
+          arch.a2[0],
+          arch.a2[1],
+          arch.a2[2],
+          Number((arch.a2[3] * (1 + (scale - 1) * 0.25)).toFixed(2)),
+          arch.a2[4],
+          arch.a2[5],
+          arch.a3[0],
+          arch.a3[1],
+          arch.a3[2],
+          Number((arch.a3[3] * (1 + (scale - 1) * 0.25)).toFixed(2)),
+          arch.a3[4],
+          arch.a3[5],
+          arch.ex
+        )
+      });
+    }
+    globalIdx += block.count;
+  }
+
+  return list;
+}
+
+export const HERO_CATALOG: HeroTemplate[] = buildThreeHundredCatalog();
 
 export function rollSummonByShard(
   shardType: ShardType,
-  mythicPity = 0
-): { template: HeroTemplate; nextMythicPity: number } {
+  pityByShard: Record<ShardType, number>
+): {
+  template: HeroTemplate;
+  nextPityByShard: Record<ShardType, number>;
+  wasPity: boolean;
+} {
+  const curPity = pityByShard[shardType] || 0;
+  const limit = SHARD_PITY_LIMITS[shardType];
+  const isPityHit = curPity + 1 >= limit;
+
   let targetRarity: Rarity = 'RARE';
 
   if (shardType === 'MYTHIC') {
-    if (mythicPity >= 4) {
+    if (isPityHit) {
       targetRarity = 'MYTHIC';
     } else {
-      targetRarity = Math.random() * 100 < 25 ? 'MYTHIC' : 'LEGENDARY';
+      targetRarity = Math.random() * 100 < 3.5 ? 'MYTHIC' : 'LEGENDARY';
     }
   } else if (shardType === 'VOID') {
-    const r = Math.random() * 100;
-    if (r < 5) targetRarity = 'MYTHIC';
-    else if (r < 35) targetRarity = 'LEGENDARY';
-    else targetRarity = 'EPIC';
+    if (isPityHit) {
+      targetRarity = 'LEGENDARY';
+    } else {
+      const r = Math.random() * 100;
+      if (r < 0.8) targetRarity = 'MYTHIC';
+      else if (r < 8.8) targetRarity = 'LEGENDARY';
+      else targetRarity = 'EPIC';
+    }
   } else {
-    const r = Math.random() * 100;
-    if (r < 10) targetRarity = 'LEGENDARY';
-    else if (r < 38) targetRarity = 'EPIC';
-    else targetRarity = 'RARE';
+    if (isPityHit) {
+      targetRarity = 'EPIC';
+    } else {
+      const r = Math.random() * 100;
+      if (r < 2.2) targetRarity = 'LEGENDARY';
+      else if (r < 13.2) targetRarity = 'EPIC';
+      else targetRarity = 'RARE';
+    }
   }
 
   const pool = HERO_CATALOG.filter((h) => h.rarity === targetRarity);
   const candidates = pool.length > 0 ? pool : HERO_CATALOG;
   const template = candidates[Math.floor(Math.random() * candidates.length)];
 
-  const nextMythicPity =
-    shardType === 'MYTHIC' ? (targetRarity === 'MYTHIC' ? 0 : mythicPity + 1) : mythicPity;
+  const nextPityByShard: Record<ShardType, number> = {
+    ...pityByShard,
+    [shardType]: isPityHit ? 0 : curPity + 1
+  };
 
-  return { template, nextMythicPity };
+  return { template, nextPityByShard, wasPity: isPityHit };
 }
 
 export function pickAutoSkill(unit: BattleUnit): Skill {
@@ -554,7 +779,8 @@ export function getArtifactScaledBonus(art: Artifact) {
 
 export function getHeroFullStats(hero: OwnedHero, artifacts: Artifact[]) {
   const tpl = HERO_CATALOG.find((h) => h.baseId === hero.baseId) || HERO_CATALOG[0];
-  const lvlMult = 1 + (hero.level - 1) * 0.08 + (hero.rank - 3) * 0.14;
+  const clampedLvl = Math.max(1, Math.min(MAX_HERO_LEVEL, hero.level));
+  const lvlMult = 1 + (clampedLvl - 1) * 0.048 + (hero.rank - 3) * 0.14;
 
   const equipped = artifacts.filter((a) => a.equippedBy === hero.instanceId);
   let artHp = 0;
@@ -594,24 +820,37 @@ export function getHeroFullStats(hero: OwnedHero, artifacts: Artifact[]) {
     maxHp: Math.round(tpl.baseHp * lvlMult) + artHp,
     atk: Math.round(tpl.baseAtk * lvlMult) + artAtk,
     def: Math.round(tpl.baseDef * lvlMult) + artDef,
-    spd: tpl.baseSpd + (hero.level - 1) * 2 + artSpd + speedSetBonus,
-    critRate: Math.min(100, tpl.critRate + Math.floor((hero.level - 1) / 3) * 3),
+    spd: tpl.baseSpd + Math.floor((clampedLvl - 1) * 0.6) + artSpd + speedSetBonus,
+    critRate: Math.min(100, tpl.critRate + Math.floor((clampedLvl - 1) / 4) * 2),
     critDmg: tpl.critDmg + artCritDmg + critDmgSetBonus,
-    acc: tpl.acc + (hero.level - 1) * 3 + artAcc + accSetBonus,
-    res: tpl.res + (hero.level - 1) * 2,
-    armorPen: tpl.armorPen + (hero.rank - 3) * 2,
-    poisonPower: tpl.poisonPower + (hero.level - 1) * 1,
-    bossBonus: tpl.bossBonus + (hero.rank - 3) * 3,
-    controlAcc: tpl.controlAcc + (hero.level - 1) * 2
+    acc: tpl.acc + Math.round((clampedLvl - 1) * 1.4) + artAcc + accSetBonus,
+    res: tpl.res + Math.round((clampedLvl - 1) * 1.2),
+    armorPen: tpl.armorPen + (hero.rank - 3) * 2 + Math.floor((clampedLvl - 1) / 10),
+    poisonPower: tpl.poisonPower + Math.floor((clampedLvl - 1) * 0.6),
+    bossBonus: tpl.bossBonus + (hero.rank - 3) * 3 + Math.floor((clampedLvl - 1) / 5),
+    controlAcc: tpl.controlAcc + Math.floor((clampedLvl - 1) * 0.9)
   };
 }
 
 export function buildBattleUnitFromOwned(
   hero: OwnedHero,
   artifacts: Artifact[],
-  slotIndex: number
+  slotIndex: number,
+  leaderAura?: { auraType: LeaderAuraType; auraValue: number }
 ): BattleUnit {
   const s = getHeroFullStats(hero, artifacts);
+  let hp = s.maxHp;
+  let atk = s.atk;
+  let spd = s.spd;
+  let acc = s.acc;
+
+  if (leaderAura) {
+    if (leaderAura.auraType === 'HP_PCT') hp = Math.round(hp * (1 + leaderAura.auraValue / 100));
+    if (leaderAura.auraType === 'ATK_PCT') atk = Math.round(atk * (1 + leaderAura.auraValue / 100));
+    if (leaderAura.auraType === 'SPD_PCT') spd = Math.round(spd * (1 + leaderAura.auraValue / 100));
+    if (leaderAura.auraType === 'ACC_FLAT') acc += leaderAura.auraValue;
+  }
+
   return {
     uid: `p_${hero.instanceId}_${slotIndex}`,
     heroInstanceId: hero.instanceId,
@@ -629,15 +868,15 @@ export function buildBattleUnitFromOwned(
     affinity: s.tpl.affinity,
     model: s.tpl.model,
     color: s.tpl.color,
-    maxHp: s.maxHp,
-    currentHp: s.maxHp,
+    maxHp: hp,
+    currentHp: hp,
     shieldHp: 0,
-    atk: s.atk,
+    atk,
     def: s.def,
-    spd: s.spd,
+    spd,
     critRate: s.critRate,
     critDmg: s.critDmg,
-    acc: s.acc,
+    acc,
     res: s.res,
     turnMeter: 0,
     effects: [],
@@ -712,10 +951,10 @@ export function checkDebuffLanded(
 }
 
 export const createStarterRoster = (): OwnedHero[] => [
-  { instanceId: 'h_r_guard', baseId: 'r_guard', level: 1, rank: 3, autoPriority: 'SMART' },
-  { instanceId: 'h_r_acolyte', baseId: 'r_acolyte', level: 1, rank: 3, autoPriority: 'BUFF_FIRST' },
-  { instanceId: 'h_r_herbalist', baseId: 'r_herbalist', level: 1, rank: 3, autoPriority: 'DEBUFF_FIRST' },
-  { instanceId: 'h_borg', baseId: 'borg', level: 1, rank: 4, autoPriority: 'DEBUFF_FIRST' }
+  { instanceId: 'h_r_1', baseId: 'rare_1', level: 1, rank: 3, autoPriority: 'SMART' },
+  { instanceId: 'h_r_2', baseId: 'rare_2', level: 1, rank: 3, autoPriority: 'BUFF_FIRST' },
+  { instanceId: 'h_r_3', baseId: 'rare_3', level: 1, rank: 3, autoPriority: 'DEBUFF_FIRST' },
+  { instanceId: 'h_e_1', baseId: 'epic_1', level: 1, rank: 4, autoPriority: 'DEBUFF_FIRST' }
 ];
 
 export const createStarterArtifacts = (): Artifact[] => [
