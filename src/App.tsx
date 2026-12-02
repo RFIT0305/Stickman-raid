@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  BattleMode,
   BattleUnit,
   calculateDamage,
   checkDebuffLanded,
-  createTeams,
+  createCampaignEnemies,
+  createClanBossEnemies,
+  createPlayerTeam,
   getEffectiveSpeed,
   Skill
 } from './battleData';
@@ -17,7 +20,15 @@ interface PopText {
 }
 
 export default function App() {
-  const [units, setUnits] = useState<BattleUnit[]>(() => createTeams());
+  const [screen, setScreen] = useState<'MENU' | 'BATTLE'>('MENU');
+  const [mode, setMode] = useState<BattleMode>('CAMPAIGN');
+  const [stage, setStage] = useState<number>(1);
+  const [silver, setSilver] = useState<number>(1500);
+  const [shards, setShards] = useState<number>(2);
+  const [bestBossDamage, setBestBossDamage] = useState<number>(0);
+  const [totalBossDamage, setTotalBossDamage] = useState<number>(0);
+
+  const [units, setUnits] = useState<BattleUnit[]>([]);
   const [activeUid, setActiveUid] = useState<string | null>(null);
   const [attackingUid, setAttackingUid] = useState<string | null>(null);
   const [targetEnemyUid, setTargetEnemyUid] = useState<string>('e1');
@@ -26,10 +37,13 @@ export default function App() {
   const [pops, setPops] = useState<PopText[]>([]);
   const [log, setLog] = useState<string>('Бой начался!');
   const [winner, setWinner] = useState<'PLAYER' | 'ENEMY' | null>(null);
+  const [rewardText, setRewardText] = useState<string>('');
 
   const unitsRef = useRef(units);
   unitsRef.current = units;
   const busyRef = useRef(false);
+  const totalBossDamageRef = useRef(0);
+  totalBossDamageRef.current = totalBossDamage;
 
   const addPop = (targetUid: string, text: string, color: string) => {
     const id = Math.random().toString(36).slice(2);
@@ -39,36 +53,83 @@ export default function App() {
     }, 850);
   };
 
-  const restartBattle = () => {
+  const startBattle = (selectedMode: BattleMode, selectedStage = stage) => {
     busyRef.current = false;
+    setMode(selectedMode);
+    setStage(selectedStage);
     setActiveUid(null);
     setAttackingUid(null);
-    setTargetEnemyUid('e1');
     setWinner(null);
-    setLog('Новый бой начался!');
-    setUnits(createTeams());
+    setRewardText('');
+    setTotalBossDamage(0);
+
+    const enemies =
+      selectedMode === 'CLAN_BOSS'
+        ? createClanBossEnemies()
+        : createCampaignEnemies(selectedStage);
+
+    setTargetEnemyUid(enemies[0].uid);
+    setLog(
+      selectedMode === 'CLAN_BOSS'
+        ? 'Атака Кланового Босса! Набей максимум урона!'
+        : `Кампания — Этап ${selectedStage}`
+    );
+    setUnits([...createPlayerTeam(), ...enemies]);
+    setScreen('BATTLE');
+  };
+
+  const finishBattleWithResult = (side: 'PLAYER' | 'ENEMY') => {
+    setWinner(side);
+    if (mode === 'CLAN_BOSS') {
+      const dmg = totalBossDamageRef.current;
+      setBestBossDamage((prev) => Math.max(prev, dmg));
+      const earnedSilver = Math.max(300, Math.round(dmg / 250));
+      const earnedShards = dmg >= 300000 ? 2 : dmg >= 100000 ? 1 : 0;
+      setSilver((s) => s + earnedSilver);
+      setShards((sh) => sh + earnedShards);
+      setRewardText(
+        `Урон: ${dmg.toLocaleString('ru-RU')} | +${earnedSilver} серебра${
+          earnedShards ? ` и +${earnedShards} осколок` : ''
+        }`
+      );
+      return;
+    }
+
+    if (side === 'PLAYER') {
+      const earnedSilver = 500 + stage * 250;
+      const earnedShards = stage % 2 === 0 ? 1 : 0;
+      setSilver((s) => s + earnedSilver);
+      setShards((sh) => sh + earnedShards);
+      setStage((st) => Math.min(10, st + 1));
+      setRewardText(
+        `Награда: +${earnedSilver} серебра${earnedShards ? ` и +${earnedShards} осколок` : ''}`
+      );
+    } else {
+      setRewardText('Попробуй сменить фокус целей или включить АВТО');
+    }
   };
 
   useEffect(() => {
+    if (screen !== 'BATTLE' || units.length === 0) return;
     const cur = units.find((u) => u.uid === targetEnemyUid);
     if (!cur || cur.isDead) {
       const next = units.find((u) => u.team === 'ENEMY' && !u.isDead);
       if (next) setTargetEnemyUid(next.uid);
     }
-  }, [units, targetEnemyUid]);
+  }, [units, targetEnemyUid, screen]);
 
   useEffect(() => {
-    if (activeUid || winner || busyRef.current) return;
+    if (screen !== 'BATTLE' || activeUid || winner || busyRef.current || units.length === 0) return;
 
     const timer = setInterval(() => {
       setUnits((prev) => {
         const alive = prev.filter((u) => !u.isDead);
         if (!alive.some((u) => u.team === 'PLAYER')) {
-          setWinner('ENEMY');
+          setTimeout(() => finishBattleWithResult('ENEMY'), 20);
           return prev;
         }
         if (!alive.some((u) => u.team === 'ENEMY')) {
-          setWinner('PLAYER');
+          setTimeout(() => finishBattleWithResult('PLAYER'), 20);
           return prev;
         }
 
@@ -89,7 +150,7 @@ export default function App() {
     }, Math.max(16, 42 / speedMult));
 
     return () => clearInterval(timer);
-  }, [activeUid, winner, speedMult]);
+  }, [screen, activeUid, winner, speedMult, units.length]);
 
   const beginTurn = (uid: string) => {
     if (busyRef.current) return;
@@ -104,6 +165,9 @@ export default function App() {
         if (poisons > 0) {
           const dmg = Math.round(u.maxHp * 0.05 * poisons);
           hp = Math.max(0, hp - dmg);
+          if (u.team === 'ENEMY') {
+            setTotalBossDamage((d) => d + dmg);
+          }
           addPop(u.uid, `-${dmg} ЯД`, '#84cc16');
         }
         if (hp <= 0) {
@@ -250,6 +314,11 @@ export default function App() {
             next = { ...next, turnMeter: Math.max(0, next.turnMeter + skill.tmChange) };
           }
 
+          const actualDmg = Math.min(next.currentHp, totalDmg);
+          if (caster.team === 'PLAYER' && next.team === 'ENEMY') {
+            setTotalBossDamage((d) => d + actualDmg);
+          }
+
           const newHp = Math.max(0, next.currentHp - totalDmg);
           addPop(
             next.uid,
@@ -272,6 +341,122 @@ export default function App() {
       }, Math.max(200, 420 / speedMult));
     }, Math.max(160, 320 / speedMult));
   };
+
+  if (screen === 'MENU') {
+    return (
+      <div style={{
+        width: '100vw',
+        height: '100dvh',
+        minHeight: '100dvh',
+        background: 'radial-gradient(circle at top, #1e293b 0%, #090d16 70%)',
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'space-between',
+        padding: '10px 18px',
+        boxSizing: 'border-box',
+        fontFamily: 'system-ui, sans-serif',
+        color: '#f8fafc',
+        overflow: 'hidden'
+      }}>
+        {/* Шапка меню и ресурсы */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div>
+            <div style={{ fontSize: 18, fontWeight: 900, color: '#fbbf24', letterSpacing: 1 }}>
+              STICKMAN RAID
+            </div>
+            <div style={{ fontSize: 11, color: '#94a3b8' }}>
+              Рекорд КБ: {bestBossDamage.toLocaleString('ru-RU')}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, padding: '5px 10px', fontSize: 12, fontWeight: 800 }}>
+              🪙 {silver.toLocaleString('ru-RU')}
+            </div>
+            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, padding: '5px 10px', fontSize: 12, fontWeight: 800, color: '#38bdf8' }}>
+              💎 {shards}
+            </div>
+          </div>
+        </div>
+
+        {/* Карточки режимов */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, margin: '8px 0' }}>
+          <div style={{
+            background: 'rgba(15, 23, 42, 0.9)',
+            border: '1px solid #334155',
+            borderRadius: 12,
+            padding: 14,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between'
+          }}>
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 900, color: '#fbbf24' }}>КАМПАНИЯ</div>
+              <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 4 }}>
+                Этап {stage} из 10 — фарм серебра и осколков
+              </div>
+              <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 6 }}>
+                Пачка: Арбитр • Тайрел • Гнишак • Трунда
+              </div>
+            </div>
+            <button
+              onClick={() => startBattle('CAMPAIGN', stage)}
+              style={{
+                marginTop: 12,
+                background: '#fbbf24',
+                color: '#090d16',
+                border: 'none',
+                borderRadius: 9,
+                padding: '9px 14px',
+                fontWeight: 900,
+                fontSize: 13
+              }}
+            >
+              В БОЙ (ЭТАП {stage})
+            </button>
+          </div>
+
+          <div style={{
+            background: 'rgba(15, 23, 42, 0.9)',
+            border: '1px solid #7f1d1d',
+            borderRadius: 12,
+            padding: 14,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between'
+          }}>
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 900, color: '#f43f5e' }}>КЛАНОВЫЙ БОСС</div>
+              <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 4 }}>
+                Бой на общий урон: больше урона — круче награда
+              </div>
+              <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 6 }}>
+                Пороги осколков: 100k и 300k урона за забег
+              </div>
+            </div>
+            <button
+              onClick={() => startBattle('CLAN_BOSS')}
+              style={{
+                marginTop: 12,
+                background: '#f43f5e',
+                color: '#fff',
+                border: 'none',
+                borderRadius: 9,
+                padding: '9px 14px',
+                fontWeight: 900,
+                fontSize: 13
+              }}
+            >
+              АТАКОВАТЬ БОССА
+            </button>
+          </div>
+        </div>
+
+        <div style={{ fontSize: 10, color: '#64748b', textAlign: 'center' }}>
+          Совет: сперва кидай Разлом брони (-DEF) и Яды, затем бей Нюкером под баффом Атаки
+        </div>
+      </div>
+    );
+  }
 
   const activeUnit = units.find((u) => u.uid === activeUid);
   const manualTurn = activeUnit && activeUnit.team === 'PLAYER' && !isAuto;
@@ -305,9 +490,34 @@ export default function App() {
         flexShrink: 0
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden' }}>
-          <span style={{ color: '#fbbf24', fontWeight: 900, fontSize: 13, whiteSpace: 'nowrap' }}>STICKMAN RAID</span>
-          <span style={{ color: '#94a3b8', fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{log}</span>
+          <button
+            onClick={() => {
+              busyRef.current = false;
+              setActiveUid(null);
+              setScreen('MENU');
+            }}
+            style={{
+              background: '#1e293b',
+              color: '#fbbf24',
+              border: '1px solid #334155',
+              borderRadius: 7,
+              padding: '3px 8px',
+              fontWeight: 900,
+              fontSize: 11
+            }}
+          >
+            Меню
+          </button>
+          <span style={{ color: '#38bdf8', fontWeight: 900, fontSize: 11, whiteSpace: 'nowrap' }}>
+            {mode === 'CLAN_BOSS'
+              ? `УРОН: ${totalBossDamage.toLocaleString('ru-RU')}`
+              : `ЭТАП ${stage}`}
+          </span>
+          <span style={{ color: '#94a3b8', fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {log}
+          </span>
         </div>
+
         <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
           <button
             onClick={() => setIsAuto(!isAuto)}
@@ -338,7 +548,7 @@ export default function App() {
             x{speedMult}
           </button>
           <button
-            onClick={restartBattle}
+            onClick={() => startBattle(mode, mode === 'CAMPAIGN' ? Math.max(1, stage - (winner === 'PLAYER' ? 1 : 0)) : stage)}
             style={{
               background: '#1e293b',
               color: '#e2e8f0',
@@ -403,7 +613,13 @@ export default function App() {
         <div style={{ color: '#334155', fontWeight: 900, fontSize: 16 }}>VS</div>
 
         {/* Враги */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '2px 14px' }}>
+        <div style={{
+          display: enemies.length === 1 ? 'flex' : 'grid',
+          gridTemplateColumns: 'repeat(2, 1fr)',
+          gap: '2px 14px',
+          justifyContent: 'center',
+          alignItems: 'center'
+        }}>
           {enemies.map((e) => (
             <div key={e.uid} style={{ position: 'relative' }}>
               <Stickman
@@ -433,37 +649,69 @@ export default function App() {
           ))}
         </div>
 
-        {/* Экран победы/поражения */}
+        {/* Итог боя */}
         {winner && (
           <div style={{
             position: 'absolute',
             inset: 0,
-            background: 'rgba(9, 13, 22, 0.88)',
+            background: 'rgba(9, 13, 22, 0.9)',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
             borderRadius: 12,
-            zIndex: 30
+            zIndex: 30,
+            padding: 12,
+            textAlign: 'center'
           }}>
-            <div style={{ fontSize: 26, fontWeight: 900, color: winner === 'PLAYER' ? '#fbbf24' : '#f43f5e' }}>
-              {winner === 'PLAYER' ? 'ПОБЕДА!' : 'ПОРАЖЕНИЕ'}
+            <div style={{
+              fontSize: 24,
+              fontWeight: 900,
+              color: mode === 'CLAN_BOSS' || winner === 'PLAYER' ? '#fbbf24' : '#f43f5e'
+            }}>
+              {mode === 'CLAN_BOSS'
+                ? 'ЗАБЕГ ЗАВЕРШЁН'
+                : winner === 'PLAYER'
+                ? 'ПОБЕДА!'
+                : 'ПОРАЖЕНИЕ'}
             </div>
-            <button
-              onClick={restartBattle}
-              style={{
-                marginTop: 12,
-                background: '#fbbf24',
-                color: '#090d16',
-                border: 'none',
-                borderRadius: 9,
-                padding: '8px 22px',
-                fontWeight: 900,
-                fontSize: 13
-              }}
-            >
-              Играть снова
-            </button>
+            {rewardText && (
+              <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 6 }}>{rewardText}</div>
+            )}
+            <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
+              <button
+                onClick={() => startBattle(mode, stage)}
+                style={{
+                  background: '#fbbf24',
+                  color: '#090d16',
+                  border: 'none',
+                  borderRadius: 9,
+                  padding: '8px 18px',
+                  fontWeight: 900,
+                  fontSize: 12
+                }}
+              >
+                {mode === 'CAMPAIGN' && winner === 'PLAYER' ? `Этап ${stage}` : 'Ещё раз'}
+              </button>
+              <button
+                onClick={() => {
+                  busyRef.current = false;
+                  setActiveUid(null);
+                  setScreen('MENU');
+                }}
+                style={{
+                  background: '#1e293b',
+                  color: '#f8fafc',
+                  border: '1px solid #334155',
+                  borderRadius: 9,
+                  padding: '8px 18px',
+                  fontWeight: 800,
+                  fontSize: 12
+                }}
+              >
+                В меню
+              </button>
+            </div>
           </div>
         )}
       </div>
