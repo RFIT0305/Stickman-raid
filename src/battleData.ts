@@ -18,6 +18,7 @@ export type GearSlot = 'WEAPON' | 'ARMOR' | 'BOOTS' | 'GLOVES';
 export type GearSet = 'SPEED' | 'CRIT_DMG' | 'LIFESTEAL' | 'ACCURACY';
 export type AutoPriority = 'SMART' | 'DEBUFF_FIRST' | 'BUFF_FIRST' | 'SAVE_A3';
 export type LeaderAuraType = 'SPD_PCT' | 'ATK_PCT' | 'HP_PCT' | 'ACC_FLAT';
+export type TowerModifierType = 'POISON_BOOST' | 'DEBUFF_BOOST' | 'HASTE_FOES';
 
 export const MAX_HERO_LEVEL = 100;
 
@@ -52,6 +53,7 @@ export interface SkillTemplate {
   tmChange?: number;
   healPercent?: number;
   detonatePoisons?: boolean;
+  cleanseDebuffs?: boolean;
 }
 
 export interface Skill extends SkillTemplate {
@@ -64,6 +66,7 @@ export interface HeroTemplate {
   role: string;
   passiveName: string;
   passiveHint: string;
+  counterChance: number;
   auraLabel: string;
   auraType: LeaderAuraType;
   auraValue: number;
@@ -117,6 +120,13 @@ export interface SummonLogEntry {
   wasPity: boolean;
 }
 
+export interface CombatStatEntry {
+  uid: string;
+  name: string;
+  damage: number;
+  healing: number;
+}
+
 export interface BattleUnit {
   uid: string;
   heroInstanceId?: string;
@@ -125,12 +135,15 @@ export interface BattleUnit {
   role: string;
   passiveName?: string;
   passiveHint?: string;
+  counterChance?: number;
   lifestealPct?: number;
   armorPen: number;
   poisonPower: number;
   bossBonus: number;
   controlAcc: number;
   isBoss?: boolean;
+  hitCounter?: number;
+  vulnerableTurns?: number;
   team: 'PLAYER' | 'ENEMY';
   affinity: Affinity;
   model: CharacterModel;
@@ -275,6 +288,19 @@ export const GEAR_SLOT_LABELS: Record<GearSlot, string> = {
   GLOVES: 'Перчатки'
 };
 
+export function getTowerModifier(floor: number): {
+  type: TowerModifierType;
+  label: string;
+} {
+  if (floor % 3 === 1) {
+    return { type: 'POISON_BOOST', label: 'Мод: Яды +40%' };
+  }
+  if (floor % 3 === 2) {
+    return { type: 'DEBUFF_BOOST', label: 'Мод: +25% по целям со штрафами' };
+  }
+  return { type: 'HASTE_FOES', label: 'Мод: Темп врагов +15%' };
+}
+
 const sk = (
   a1Desc: string,
   a1Hint: string,
@@ -316,7 +342,8 @@ const sk = (
     multiplier: a2Mult,
     applyEffect: a2Eff,
     healPercent: a2Target === 'ALL_ALLIES' && a2Mult === 0 ? 18 : undefined,
-    detonatePoisons: extra?.detonatePoisons
+    detonatePoisons: extra?.detonatePoisons,
+    cleanseDebuffs: extra?.cleanseDebuffs
   },
   {
     id: 'a3',
@@ -336,6 +363,7 @@ interface ArchetypeDef {
   role: string;
   pName: string;
   pHint: string;
+  counterChance: number;
   aff: Affinity;
   model: CharacterModel;
   auraType: LeaderAuraType;
@@ -364,6 +392,7 @@ const ARCHETYPES: ArchetypeDef[] = [
     role: 'Разлом брони',
     pName: 'Тяжёлый шаг',
     pHint: '+15% шанс дебаффов',
+    counterChance: 15,
     aff: 'FORCE',
     model: 'BORG',
     auraType: 'ATK_PCT',
@@ -389,7 +418,8 @@ const ARCHETYPES: ArchetypeDef[] = [
   {
     role: 'Лекарь',
     pName: 'Светлый покров',
-    pHint: '+15% хил',
+    pHint: '+15% хил • Очищение',
+    counterChance: 10,
     aff: 'MAGIC',
     model: 'SERAPH',
     auraType: 'HP_PCT',
@@ -408,14 +438,15 @@ const ARCHETYPES: ArchetypeDef[] = [
     boss: 8,
     ctrl: 8,
     a1: ['Удар и хил раненого', '1 цель • Хил 12%', 1.8],
-    a2: ['Волна Исцеления', 'Хил 20% + ATK', 'Всем • Хил+ATK', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }],
+    a2: ['Волна Очищения', 'Снимает дебаффы + Хил', 'Всем • Чистка+Хил', 0, 'ALL_ALLIES', { type: 'ATK_UP', turns: 2, chance: 100, isDebuff: false }],
     a3: ['Ритм Потока', '+22% ход + SPD', 'Всем • +SPD', 0, 'ALL_ALLIES', { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false }],
-    ex: { healPercent: 12 }
+    ex: { healPercent: 12, cleanseDebuffs: true }
   },
   {
     role: 'Ядовик',
     pName: 'Токсин в крови',
     pHint: '+20% урон ядов',
+    counterChance: 12,
     aff: 'SPIRIT',
     model: 'NIX',
     auraType: 'ACC_FLAT',
@@ -441,7 +472,8 @@ const ARCHETYPES: ArchetypeDef[] = [
   {
     role: 'Щитовик',
     pName: 'Каменный оплот',
-    pHint: 'Щит при своём ходе',
+    pHint: 'Щит при ходе • Контратака',
+    counterChance: 25,
     aff: 'FORCE',
     model: 'BASTION',
     auraType: 'HP_PCT',
@@ -468,6 +500,7 @@ const ARCHETYPES: ArchetypeDef[] = [
     role: 'Заливщик',
     pName: 'Крыло ветра',
     pHint: '+10% ход союзнику',
+    counterChance: 12,
     aff: 'MAGIC',
     model: 'VALKYR',
     auraType: 'SPD_PCT',
@@ -494,6 +527,7 @@ const ARCHETYPES: ArchetypeDef[] = [
     role: 'Нюкер / ДД',
     pName: 'Тёмный резонанс',
     pHint: '+20% по -DEF',
+    counterChance: 15,
     aff: 'VOID',
     model: 'KELVIN',
     auraType: 'ATK_PCT',
@@ -519,6 +553,7 @@ const ARCHETYPES: ArchetypeDef[] = [
     role: 'Контроллер',
     pName: 'Жнец темпа',
     pHint: '+10% ход при крите',
+    counterChance: 15,
     aff: 'VOID',
     model: 'MORT',
     auraType: 'ACC_FLAT',
@@ -544,7 +579,8 @@ const ARCHETYPES: ArchetypeDef[] = [
   {
     role: 'Боец',
     pName: 'Натиск',
-    pHint: '+12% по боссам',
+    pHint: '+12% по боссам • Контратака',
+    counterChance: 20,
     aff: 'SPIRIT',
     model: 'VEX',
     auraType: 'SPD_PCT',
@@ -608,6 +644,7 @@ function buildThreeHundredCatalog(): HeroTemplate[] {
         role: arch.role,
         passiveName: arch.pName,
         passiveHint: arch.pHint,
+        counterChance: arch.counterChance,
         auraLabel: arch.auraLabel,
         auraType: arch.auraType,
         auraValue: arch.auraValue,
@@ -618,13 +655,28 @@ function buildThreeHundredCatalog(): HeroTemplate[] {
         baseHp: Math.round(arch.hp * scale),
         baseAtk: Math.round(arch.atk * scale),
         baseDef: Math.round(arch.def * scale),
-        baseSpd: Math.round(arch.spd + (block.rarity === 'MYTHIC' ? 12 : block.rarity === 'LEGENDARY' ? 7 : block.rarity === 'EPIC' ? 3 : 0) + (i % 4)),
-        critRate: Math.min(85, Math.round(arch.cr + (block.rarity === 'MYTHIC' ? 16 : block.rarity === 'LEGENDARY' ? 10 : block.rarity === 'EPIC' ? 5 : 0))),
-        critDmg: Math.round(arch.cd + (block.rarity === 'MYTHIC' ? 40 : block.rarity === 'LEGENDARY' ? 22 : block.rarity === 'EPIC' ? 10 : 0)),
+        baseSpd: Math.round(
+          arch.spd +
+            (block.rarity === 'MYTHIC' ? 12 : block.rarity === 'LEGENDARY' ? 7 : block.rarity === 'EPIC' ? 3 : 0) +
+            (i % 4)
+        ),
+        critRate: Math.min(
+          85,
+          Math.round(
+            arch.cr +
+              (block.rarity === 'MYTHIC' ? 16 : block.rarity === 'LEGENDARY' ? 10 : block.rarity === 'EPIC' ? 5 : 0)
+          )
+        ),
+        critDmg: Math.round(
+          arch.cd +
+            (block.rarity === 'MYTHIC' ? 40 : block.rarity === 'LEGENDARY' ? 22 : block.rarity === 'EPIC' ? 10 : 0)
+        ),
         acc: Math.round(arch.acc * (1 + (scale - 1) * 0.45)),
         res: Math.round(arch.res * (1 + (scale - 1) * 0.45)),
         armorPen: Math.round(arch.pen * scale),
-        poisonPower: Math.round(arch.pois * (block.rarity === 'MYTHIC' ? 1.5 : block.rarity === 'LEGENDARY' ? 1.2 : 1)),
+        poisonPower: Math.round(
+          arch.pois * (block.rarity === 'MYTHIC' ? 1.5 : block.rarity === 'LEGENDARY' ? 1.2 : 1)
+        ),
         bossBonus: Math.round(arch.boss * scale),
         controlAcc: Math.round(arch.ctrl * scale),
         skills: sk(
@@ -859,6 +911,7 @@ export function buildBattleUnitFromOwned(
     role: `${s.tpl.role} • Ур.${hero.level}`,
     passiveName: s.tpl.passiveName,
     passiveHint: s.tpl.passiveHint,
+    counterChance: s.tpl.counterChance,
     lifestealPct: s.lifestealPct,
     armorPen: s.armorPen,
     poisonPower: s.poisonPower,
@@ -901,7 +954,12 @@ export function getEffectiveSpeed(u: BattleUnit): number {
   return u.spd * (u.effects.some((e) => e.type === 'SPD_UP') ? 1.3 : 1);
 }
 
-export function calculateDamage(att: BattleUnit, def: BattleUnit, mult: number) {
+export function calculateDamage(
+  att: BattleUnit,
+  def: BattleUnit,
+  mult: number,
+  towerMod?: TowerModifierType
+) {
   const rel = getAffinityRelation(att.affinity, def.affinity);
   const isWeak = rel === -1 && Math.random() < 0.35;
 
@@ -928,6 +986,17 @@ export function calculateDamage(att: BattleUnit, def: BattleUnit, mult: number) 
 
   if (def.isBoss && att.bossBonus > 0) {
     dmg *= 1 + att.bossBonus / 100;
+  }
+
+  if (def.isBoss && def.vulnerableTurns && def.vulnerableTurns > 0) {
+    dmg *= 1.35;
+  }
+
+  if (
+    towerMod === 'DEBUFF_BOOST' &&
+    def.effects.some((e) => e.isDebuff)
+  ) {
+    dmg *= 1.25;
   }
 
   if (att.heroInstanceId?.includes('kelvin') && def.effects.some((e) => e.type === 'DEF_DOWN')) {
@@ -1125,6 +1194,8 @@ export const createSelectedBossEnemies = (bossId: BossId, tier = 1): BattleUnit[
       name: `${prof.name} (Ур.${tier})`,
       role: prof.title,
       isBoss: true,
+      hitCounter: 0,
+      vulnerableTurns: 0,
       team: 'ENEMY',
       affinity: prof.affinity,
       model: prof.model,
@@ -1156,6 +1227,8 @@ export const createSelectedBossEnemies = (bossId: BossId, tier = 1): BattleUnit[
 
 export const createTowerEnemies = (floor: number): BattleUnit[] => {
   const mult = 1 + (floor - 1) * 0.25;
+  const mod = getTowerModifier(floor);
+  const spdMult = mod.type === 'HASTE_FOES' ? 1.15 : 1;
   return [
     {
       uid: 'tw1',
@@ -1171,7 +1244,7 @@ export const createTowerEnemies = (floor: number): BattleUnit[] => {
       shieldHp: 0,
       atk: Math.round(205 * mult),
       def: 155 + (floor - 1) * 16,
-      spd: 102 + (floor - 1) * 2,
+      spd: Math.round((102 + (floor - 1) * 2) * spdMult),
       critRate: 28,
       critDmg: 70,
       acc: 30,
@@ -1197,6 +1270,8 @@ export const createClanBossEnemies = (): BattleUnit[] => [
     name: 'Повелитель Бездны',
     role: 'Клановый Босс',
     isBoss: true,
+    hitCounter: 0,
+    vulnerableTurns: 0,
     team: 'ENEMY',
     affinity: 'VOID',
     model: 'KELVIN',
