@@ -2,12 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   BattleMode,
   BattleUnit,
+  buildBattleUnitFromOwned,
   calculateDamage,
   checkDebuffLanded,
   createCampaignEnemies,
   createClanBossEnemies,
-  createPlayerTeam,
+  createStarterRoster,
   getEffectiveSpeed,
+  getHeroScaledStats,
+  HERO_CATALOG,
+  OwnedHero,
   Skill
 } from './battleData';
 import { Stickman } from './Stickman';
@@ -20,13 +24,20 @@ interface PopText {
 }
 
 export default function App() {
-  const [screen, setScreen] = useState<'MENU' | 'BATTLE'>('MENU');
+  const [screen, setScreen] = useState<'MENU' | 'ROSTER' | 'BATTLE'>('MENU');
   const [mode, setMode] = useState<BattleMode>('CAMPAIGN');
   const [stage, setStage] = useState<number>(1);
   const [silver, setSilver] = useState<number>(1500);
   const [shards, setShards] = useState<number>(2);
   const [bestBossDamage, setBestBossDamage] = useState<number>(0);
   const [totalBossDamage, setTotalBossDamage] = useState<number>(0);
+
+  const [roster, setRoster] = useState<OwnedHero[]>(() => createStarterRoster());
+  const [teamIds, setTeamIds] = useState<string[]>(() =>
+    createStarterRoster().map((h) => h.instanceId)
+  );
+  const [summonBanner, setSummonBanner] = useState<string>('');
+  const [inspectedSkillDesc, setInspectedSkillDesc] = useState<string>('');
 
   const [units, setUnits] = useState<BattleUnit[]>([]);
   const [activeUid, setActiveUid] = useState<string | null>(null);
@@ -53,6 +64,53 @@ export default function App() {
     }, 850);
   };
 
+  const summonHero = () => {
+    if (shards <= 0) {
+      setSummonBanner('Не хватает осколков! Выбивай их в Кампании и на Клановом Боссе.');
+      return;
+    }
+    setShards((s) => s - 1);
+    const pickedTpl = HERO_CATALOG[Math.floor(Math.random() * HERO_CATALOG.length)];
+    const newHero: OwnedHero = {
+      instanceId: `hero_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      baseId: pickedTpl.baseId,
+      level: 1,
+      rank: 4
+    };
+    setRoster((prev) => [...prev, newHero]);
+    setSummonBanner(`Призван: ${pickedTpl.name} (${pickedTpl.role})!`);
+  };
+
+  const upgradeHeroLevel = (instanceId: string) => {
+    const hero = roster.find((h) => h.instanceId === instanceId);
+    if (!hero) return;
+    const cost = 400 + (hero.level - 1) * 250;
+    if (silver < cost || hero.level >= 15) return;
+    setSilver((s) => s - cost);
+    setRoster((prev) =>
+      prev.map((h) => (h.instanceId === instanceId ? { ...h, level: h.level + 1 } : h))
+    );
+  };
+
+  const toggleHeroInTeam = (instanceId: string) => {
+    setTeamIds((prev) => {
+      if (prev.includes(instanceId)) {
+        if (prev.length <= 1) return prev;
+        return prev.filter((id) => id !== instanceId);
+      }
+      if (prev.length >= 4) {
+        return [...prev.slice(1), instanceId];
+      }
+      return [...prev, instanceId];
+    });
+  };
+
+  const buildActivePlayerTeam = (): BattleUnit[] => {
+    const chosen = roster.filter((h) => teamIds.includes(h.instanceId)).slice(0, 4);
+    const list = chosen.length > 0 ? chosen : roster.slice(0, 4);
+    return list.map((h, idx) => buildBattleUnitFromOwned(h, idx));
+  };
+
   const startBattle = (selectedMode: BattleMode, selectedStage = stage) => {
     busyRef.current = false;
     setMode(selectedMode);
@@ -61,6 +119,7 @@ export default function App() {
     setAttackingUid(null);
     setWinner(null);
     setRewardText('');
+    setInspectedSkillDesc('');
     setTotalBossDamage(0);
 
     const enemies =
@@ -74,7 +133,7 @@ export default function App() {
         ? 'Атака Кланового Босса! Набей максимум урона!'
         : `Кампания — Этап ${selectedStage}`
     );
-    setUnits([...createPlayerTeam(), ...enemies]);
+    setUnits([...buildActivePlayerTeam(), ...enemies]);
     setScreen('BATTLE');
   };
 
@@ -105,7 +164,7 @@ export default function App() {
         `Награда: +${earnedSilver} серебра${earnedShards ? ` и +${earnedShards} осколок` : ''}`
       );
     } else {
-      setRewardText('Попробуй сменить фокус целей или включить АВТО');
+      setRewardText('Прокачай героев в разделе Герои или смени состав пачки');
     }
   };
 
@@ -199,6 +258,7 @@ export default function App() {
         return;
       }
       setActiveUid(uid);
+      setInspectedSkillDesc('');
       const actor = unitsRef.current.find((u) => u.uid === uid);
       if (!actor) return;
       setLog(`Ходит: ${actor.name} (${actor.role})`);
@@ -343,6 +403,13 @@ export default function App() {
   };
 
   if (screen === 'MENU') {
+    const activeTeamNames = roster
+      .filter((h) => teamIds.includes(h.instanceId))
+      .map((h) => {
+        const s = getHeroScaledStats(h);
+        return `${s.tpl.name} (${h.level} ур.)`;
+      });
+
     return (
       <div style={{
         width: '100vw',
@@ -352,63 +419,75 @@ export default function App() {
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
-        padding: '10px 18px',
+        padding: '8px 16px',
         boxSizing: 'border-box',
         fontFamily: 'system-ui, sans-serif',
         color: '#f8fafc',
         overflow: 'hidden'
       }}>
-        {/* Шапка меню и ресурсы */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <div style={{ fontSize: 18, fontWeight: 900, color: '#fbbf24', letterSpacing: 1 }}>
+            <div style={{ fontSize: 17, fontWeight: 900, color: '#fbbf24', letterSpacing: 1 }}>
               STICKMAN RAID
             </div>
-            <div style={{ fontSize: 11, color: '#94a3b8' }}>
-              Рекорд КБ: {bestBossDamage.toLocaleString('ru-RU')}
+            <div style={{ fontSize: 10, color: '#94a3b8' }}>
+              Рекорд КБ: {bestBossDamage.toLocaleString('ru-RU')} • Пачка ({activeTeamNames.length}/4): {activeTeamNames.join(', ')}
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 10 }}>
-            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, padding: '5px 10px', fontSize: 12, fontWeight: 800 }}>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              onClick={() => setScreen('ROSTER')}
+              style={{
+                background: '#1e293b',
+                color: '#fbbf24',
+                border: '1px solid #475569',
+                borderRadius: 8,
+                padding: '5px 10px',
+                fontSize: 11,
+                fontWeight: 900
+              }}
+            >
+              Герои и Призыв
+            </button>
+            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, padding: '5px 9px', fontSize: 11, fontWeight: 800 }}>
               🪙 {silver.toLocaleString('ru-RU')}
             </div>
-            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, padding: '5px 10px', fontSize: 12, fontWeight: 800, color: '#38bdf8' }}>
+            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, padding: '5px 9px', fontSize: 11, fontWeight: 800, color: '#38bdf8' }}>
               💎 {shards}
             </div>
           </div>
         </div>
 
-        {/* Карточки режимов */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, margin: '8px 0' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, margin: '6px 0' }}>
           <div style={{
             background: 'rgba(15, 23, 42, 0.9)',
             border: '1px solid #334155',
             borderRadius: 12,
-            padding: 14,
+            padding: 12,
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between'
           }}>
             <div>
-              <div style={{ fontSize: 15, fontWeight: 900, color: '#fbbf24' }}>КАМПАНИЯ</div>
-              <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 4 }}>
+              <div style={{ fontSize: 14, fontWeight: 900, color: '#fbbf24' }}>КАМПАНИЯ</div>
+              <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 3 }}>
                 Этап {stage} из 10 — фарм серебра и осколков
               </div>
-              <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 6 }}>
-                Пачка: Арбитр • Тайрел • Гнишак • Трунда
+              <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 4 }}>
+                Чётные этапы дают +1 осколок для призыва новых стикменов
               </div>
             </div>
             <button
               onClick={() => startBattle('CAMPAIGN', stage)}
               style={{
-                marginTop: 12,
+                marginTop: 10,
                 background: '#fbbf24',
                 color: '#090d16',
                 border: 'none',
                 borderRadius: 9,
-                padding: '9px 14px',
+                padding: '8px 12px',
                 fontWeight: 900,
-                fontSize: 13
+                fontSize: 12
               }}
             >
               В БОЙ (ЭТАП {stage})
@@ -419,31 +498,31 @@ export default function App() {
             background: 'rgba(15, 23, 42, 0.9)',
             border: '1px solid #7f1d1d',
             borderRadius: 12,
-            padding: 14,
+            padding: 12,
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between'
           }}>
             <div>
-              <div style={{ fontSize: 15, fontWeight: 900, color: '#f43f5e' }}>КЛАНОВЫЙ БОСС</div>
-              <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 4 }}>
-                Бой на общий урон: больше урона — круче награда
+              <div style={{ fontSize: 14, fontWeight: 900, color: '#f43f5e' }}>КЛАНОВЫЙ БОСС</div>
+              <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 3 }}>
+                Бой на общий урон — проверь пачку и забери награды
               </div>
-              <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 6 }}>
-                Пороги осколков: 100k и 300k урона за забег
+              <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 4 }}>
+                От 100k урона: +1 осколок • От 300k урона: +2 осколка
               </div>
             </div>
             <button
               onClick={() => startBattle('CLAN_BOSS')}
               style={{
-                marginTop: 12,
+                marginTop: 10,
                 background: '#f43f5e',
                 color: '#fff',
                 border: 'none',
                 borderRadius: 9,
-                padding: '9px 14px',
+                padding: '8px 12px',
                 fontWeight: 900,
-                fontSize: 13
+                fontSize: 12
               }}
             >
               АТАКОВАТЬ БОССА
@@ -452,7 +531,159 @@ export default function App() {
         </div>
 
         <div style={{ fontSize: 10, color: '#64748b', textAlign: 'center' }}>
-          Совет: сперва кидай Разлом брони (-DEF) и Яды, затем бей Нюкером под баффом Атаки
+          Во время боя под каждым навыком написана его суть (AOE, -DEF, Яд, Стан, +ход)
+        </div>
+      </div>
+    );
+  }
+
+  if (screen === 'ROSTER') {
+    return (
+      <div style={{
+        width: '100vw',
+        height: '100dvh',
+        minHeight: '100dvh',
+        background: 'linear-gradient(180deg, #0f172a 0%, #090d16 100%)',
+        display: 'flex',
+        flexDirection: 'column',
+        padding: '8px 14px',
+        boxSizing: 'border-box',
+        fontFamily: 'system-ui, sans-serif',
+        color: '#f8fafc',
+        overflow: 'hidden'
+      }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button
+              onClick={() => setScreen('MENU')}
+              style={{
+                background: '#1e293b',
+                color: '#fbbf24',
+                border: '1px solid #334155',
+                borderRadius: 7,
+                padding: '4px 10px',
+                fontWeight: 900,
+                fontSize: 11
+              }}
+            >
+              ← Меню
+            </button>
+            <span style={{ fontWeight: 900, fontSize: 13 }}>
+              ГЕРОИ И ПРИЗЫВ (В пачке: {teamIds.length}/4)
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 11, fontWeight: 800 }}>🪙 {silver.toLocaleString('ru-RU')}</span>
+            <button
+              onClick={summonHero}
+              style={{
+                background: '#38bdf8',
+                color: '#090d16',
+                border: 'none',
+                borderRadius: 8,
+                padding: '5px 10px',
+                fontWeight: 900,
+                fontSize: 11
+              }}
+            >
+              Призвать (💎 1) • Есть: {shards}
+            </button>
+          </div>
+        </div>
+
+        {summonBanner && (
+          <div style={{
+            background: 'rgba(56, 189, 248, 0.14)',
+            border: '1px solid #38bdf8',
+            borderRadius: 8,
+            padding: '4px 10px',
+            fontSize: 11,
+            fontWeight: 700,
+            color: '#7dd3fc',
+            marginBottom: 6
+          }}>
+            {summonBanner}
+          </div>
+        )}
+
+        <div style={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: 'auto',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(2, 1fr)',
+          gap: 8,
+          paddingRight: 2
+        }}>
+          {roster.map((h) => {
+            const stats = getHeroScaledStats(h);
+            const inTeam = teamIds.includes(h.instanceId);
+            const upCost = 400 + (h.level - 1) * 250;
+            return (
+              <div
+                key={h.instanceId}
+                style={{
+                  background: 'rgba(15, 23, 42, 0.92)',
+                  border: inTeam ? '1px solid #fbbf24' : '1px solid #1e293b',
+                  borderRadius: 10,
+                  padding: '8px 10px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between'
+                }}
+              >
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontWeight: 900, fontSize: 13, color: stats.tpl.color }}>
+                      {stats.tpl.name}{' '}
+                      <span style={{ color: '#e2e8f0', fontSize: 11 }}>Ур.{h.level}</span>
+                    </span>
+                    <span style={{ fontSize: 10, color: '#94a3b8' }}>{stats.tpl.role}</span>
+                  </div>
+                  <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 2 }}>
+                    HP {stats.maxHp} • ATK {stats.atk} • SPD {stats.spd} • Метк {stats.acc}
+                  </div>
+                  <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 3 }}>
+                    {stats.tpl.skills.map((sk) => `${sk.name} (${sk.effectHint})`).join(' | ')}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: 6, marginTop: 7 }}>
+                  <button
+                    onClick={() => toggleHeroInTeam(h.instanceId)}
+                    style={{
+                      flex: 1,
+                      background: inTeam ? '#fbbf24' : '#1e293b',
+                      color: inTeam ? '#090d16' : '#f8fafc',
+                      border: '1px solid #334155',
+                      borderRadius: 7,
+                      padding: '4px 8px',
+                      fontSize: 10,
+                      fontWeight: 900
+                    }}
+                  >
+                    {inTeam ? 'В пачке ✓' : 'Взять в пачку'}
+                  </button>
+                  <button
+                    disabled={silver < upCost || h.level >= 15}
+                    onClick={() => upgradeHeroLevel(h.instanceId)}
+                    style={{
+                      background: '#0f172a',
+                      color: h.level >= 15 ? '#64748b' : '#4ade80',
+                      border: '1px solid #334155',
+                      borderRadius: 7,
+                      padding: '4px 8px',
+                      fontSize: 10,
+                      fontWeight: 800,
+                      opacity: silver < upCost || h.level >= 15 ? 0.5 : 1
+                    }}
+                  >
+                    {h.level >= 15 ? 'МАКС' : `+Ур (🪙 ${upCost})`}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
     );
@@ -514,7 +745,7 @@ export default function App() {
               : `ЭТАП ${stage}`}
           </span>
           <span style={{ color: '#94a3b8', fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {log}
+            {inspectedSkillDesc || log}
           </span>
         </div>
 
@@ -548,7 +779,7 @@ export default function App() {
             x{speedMult}
           </button>
           <button
-            onClick={() => startBattle(mode, mode === 'CAMPAIGN' ? Math.max(1, stage - (winner === 'PLAYER' ? 1 : 0)) : stage)}
+            onClick={() => startBattle(mode, mode === 'CAMPAIGN' && winner === 'PLAYER' ? stage - 1 : stage)}
             style={{
               background: '#1e293b',
               color: '#e2e8f0',
@@ -579,7 +810,6 @@ export default function App() {
         background: 'radial-gradient(circle, rgba(30,41,59,0.5) 0%, rgba(9,13,22,1) 100%)',
         overflow: 'hidden'
       }}>
-        {/* Игрок */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '2px 14px' }}>
           {players.map((p) => (
             <div key={p.uid} style={{ position: 'relative' }}>
@@ -612,7 +842,6 @@ export default function App() {
 
         <div style={{ color: '#334155', fontWeight: 900, fontSize: 16 }}>VS</div>
 
-        {/* Враги */}
         <div style={{
           display: enemies.length === 1 ? 'flex' : 'grid',
           gridTemplateColumns: 'repeat(2, 1fr)',
@@ -649,7 +878,6 @@ export default function App() {
           ))}
         </div>
 
-        {/* Итог боя */}
         {winner && (
           <div style={{
             position: 'absolute',
@@ -716,13 +944,13 @@ export default function App() {
         )}
       </div>
 
-      {/* Нижняя панель навыков */}
+      {/* Нижняя панель навыков с читаемой сутью каждого скилла */}
       <div style={{
-        minHeight: 50,
-        background: 'rgba(15, 23, 42, 0.92)',
+        minHeight: 54,
+        background: 'rgba(15, 23, 42, 0.94)',
         border: '1px solid #1e293b',
         borderRadius: 9,
-        padding: '4px 12px',
+        padding: '4px 10px',
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
@@ -730,24 +958,30 @@ export default function App() {
       }}>
         {activeUnit && activeUnit.team === 'PLAYER' ? (
           <>
-            <div style={{ minWidth: 0, marginRight: 10 }}>
-              <div style={{ fontWeight: 900, fontSize: 13, color: activeUnit.color, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {activeUnit.name} <span style={{ color: '#94a3b8', fontSize: 10 }}>({activeUnit.role})</span>
+            <div style={{ minWidth: 0, marginRight: 8, maxWidth: 150 }}>
+              <div style={{ fontWeight: 900, fontSize: 12, color: activeUnit.color, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {activeUnit.name}
               </div>
-              <div style={{ fontSize: 9, color: '#64748b' }}>Тап по врагу — сменить цель</div>
+              <div style={{ fontSize: 9, color: '#94a3b8', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {activeUnit.role}
+              </div>
+              <div style={{ fontSize: 8, color: '#64748b' }}>Тап по врагу — цель</div>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+            <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
               {activeUnit.skills.map((sk, idx) => {
                 const cd = sk.currentCooldown > 0;
                 return (
                   <button
                     key={sk.id}
                     disabled={!manualTurn || cd}
-                    onClick={() => castSkill(activeUnit, sk)}
+                    onClick={() => {
+                      setInspectedSkillDesc(`${sk.name}: ${sk.description}`);
+                      castSkill(activeUnit, sk);
+                    }}
                     style={{
                       position: 'relative',
-                      width: 112,
-                      height: 40,
+                      width: 138,
+                      height: 44,
                       borderRadius: 7,
                       border: cd ? '1px solid #1e293b' : '1px solid rgba(251, 191, 36, 0.55)',
                       background: cd ? '#090d16' : '#1e293b',
@@ -760,8 +994,13 @@ export default function App() {
                       justifyContent: 'center'
                     }}
                   >
-                    <div style={{ fontSize: 9, fontWeight: 900, color: '#fbbf24', lineHeight: 1.1 }}>A{idx + 1}</div>
-                    <div style={{ fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.2 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: 9, fontWeight: 900, color: '#fbbf24' }}>A{idx + 1}</span>
+                      <span style={{ fontSize: 8, fontWeight: 800, color: '#38bdf8', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 105 }}>
+                        {sk.effectHint}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.2, marginTop: 1 }}>
                       {sk.name}
                     </div>
                     {cd && (
