@@ -6,6 +6,7 @@ interface Props {
   miniModel?: CharacterModel;
   miniColor?: string;
   miniRarity?: Rarity;
+  isLeader?: boolean;
   isActive?: boolean;
   isTargeted?: boolean;
   isAttacking?: boolean;
@@ -28,6 +29,7 @@ export const Stickman: React.FC<Props> = ({
   miniModel,
   miniColor,
   miniRarity,
+  isLeader = false,
   isActive = false,
   isTargeted = false,
   isAttacking = false,
@@ -46,7 +48,7 @@ export const Stickman: React.FC<Props> = ({
           height: 44,
           borderRadius: 10,
           background: isMythicMini
-            ? 'radial-gradient(circle at 50% 35%, rgba(244,63,94,0.25), #090d16)'
+            ? 'radial-gradient(circle at 50% 35%, rgba(244,63,94,0.28), #090d16)'
             : 'radial-gradient(circle at 50% 35%, rgba(30,41,59,0.92), #090d16)',
           border: `1.5px solid ${color}`,
           display: 'flex',
@@ -54,7 +56,7 @@ export const Stickman: React.FC<Props> = ({
           justifyContent: 'center',
           flexShrink: 0,
           boxShadow: isMythicMini
-            ? '0 0 14px rgba(244,63,94,0.55)'
+            ? '0 0 15px rgba(244,63,94,0.65)'
             : `0 0 10px ${color}33`
         }}
       >
@@ -176,6 +178,8 @@ export const Stickman: React.FC<Props> = ({
   const hasDefDown = unit.effects.some((e) => e.type === 'DEF_DOWN');
   const hasStun = unit.effects.some((e) => e.type === 'STUN');
   const hasShield = unit.shieldHp > 0 || unit.effects.some((e) => e.type === 'SHIELD');
+  const poisonCount = unit.effects.filter((e) => e.type === 'POISON').length;
+  const isVulnerable = Boolean(unit.isBoss && unit.vulnerableTurns && unit.vulnerableTurns > 0);
 
   if (unit.isDead) {
     return (
@@ -238,6 +242,23 @@ export const Stickman: React.FC<Props> = ({
           ХОД
         </div>
       )}
+      {isLeader && !isActive && (
+        <div
+          style={{
+            position: 'absolute',
+            top: -7,
+            background: 'rgba(251, 191, 36, 0.2)',
+            border: '1px solid #fbbf24',
+            color: '#fde047',
+            fontSize: 7,
+            fontWeight: 900,
+            padding: '0 4px',
+            borderRadius: 99
+          }}
+        >
+          ♛ ЛИДЕР
+        </div>
+      )}
       {isTargeted && !isActive && (
         <div
           style={{
@@ -256,7 +277,9 @@ export const Stickman: React.FC<Props> = ({
         style={{
           width: 78,
           background: 'rgba(9, 13, 22, 0.92)',
-          border: isTargeted
+          border: isVulnerable
+            ? '1.5px solid #facc15'
+            : isTargeted
             ? '1px solid #ef4444'
             : isActive
             ? '1px solid #fbbf24'
@@ -264,7 +287,7 @@ export const Stickman: React.FC<Props> = ({
           borderRadius: 6,
           padding: '2px 5px',
           marginBottom: 2,
-          boxShadow: '0 2px 6px rgba(0,0,0,0.6)'
+          boxShadow: isVulnerable ? '0 0 10px rgba(250,204,21,0.65)' : '0 2px 6px rgba(0,0,0,0.6)'
         }}
       >
         <div
@@ -347,6 +370,20 @@ export const Stickman: React.FC<Props> = ({
           marginBottom: 1
         }}
       >
+        {isVulnerable && (
+          <span
+            style={{
+              background: '#facc15',
+              color: '#090d16',
+              fontSize: 7,
+              fontWeight: 900,
+              padding: '0 3px',
+              borderRadius: 3
+            }}
+          >
+            УЯЗВ. +35%
+          </span>
+        )}
         {unit.effects.map((eff, i) => (
           <span
             key={i}
@@ -371,7 +408,13 @@ export const Stickman: React.FC<Props> = ({
           height: 64,
           overflow: 'visible',
           transform: isEnemy ? 'scaleX(-1)' : 'none',
-          filter: isHit ? 'brightness(1.8)' : hasDefDown ? 'drop-shadow(0 0 5px rgba(239,68,68,0.85))' : 'none'
+          filter: isHit
+            ? 'brightness(1.8)'
+            : hasDefDown
+            ? 'drop-shadow(0 0 6px rgba(239,68,68,0.9))'
+            : poisonCount > 0
+            ? 'drop-shadow(0 0 5px rgba(132,204,22,0.8))'
+            : 'none'
         }}
       >
         <ellipse
@@ -380,10 +423,10 @@ export const Stickman: React.FC<Props> = ({
           rx="32"
           ry="36"
           fill="none"
-          stroke={unit.color}
-          strokeWidth="1.2"
+          stroke={isVulnerable ? '#facc15' : unit.color}
+          strokeWidth={isVulnerable ? '2' : '1.2'}
           strokeDasharray="4 4"
-          opacity="0.32"
+          opacity={isVulnerable ? '0.75' : '0.32'}
         />
 
         {hasShield && (
@@ -392,9 +435,20 @@ export const Stickman: React.FC<Props> = ({
             cy="64"
             rx="37"
             ry="44"
-            fill="rgba(251, 146, 60, 0.12)"
+            fill="rgba(251, 146, 60, 0.14)"
             stroke="#fb923c"
             strokeWidth="2"
+          />
+        )}
+
+        {hasDefDown && (
+          <path
+            d="M36 44 L48 54 L40 62 L52 72"
+            fill="none"
+            stroke="#ef4444"
+            strokeWidth="2"
+            strokeLinecap="round"
+            opacity="0.85"
           />
         )}
 
