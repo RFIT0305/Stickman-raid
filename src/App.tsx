@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Artifact,
   BattleMode,
   BattleUnit,
   buildBattleUnitFromOwned,
@@ -7,9 +8,15 @@ import {
   checkDebuffLanded,
   createCampaignEnemies,
   createClanBossEnemies,
+  createDungeonBoss,
+  createStarterArtifacts,
   createStarterRoster,
+  generateArtifact,
+  GEAR_SET_LABELS,
+  GEAR_SLOT_LABELS,
+  getArtifactScaledBonus,
   getEffectiveSpeed,
-  getHeroScaledStats,
+  getHeroFullStats,
   HERO_CATALOG,
   OwnedHero,
   Skill
@@ -23,21 +30,45 @@ interface PopText {
   color: string;
 }
 
+const SAVE_KEY = 'stickman_raid_save_v1';
+
 export default function App() {
-  const [screen, setScreen] = useState<'MENU' | 'ROSTER' | 'BATTLE'>('MENU');
+  const loadSaved = () => {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  };
+
+  const saved = useRef(loadSaved()).current;
+
+  const [screen, setScreen] = useState<'MENU' | 'ROSTER' | 'GEAR' | 'BACKUP' | 'BATTLE'>('MENU');
   const [mode, setMode] = useState<BattleMode>('CAMPAIGN');
-  const [stage, setStage] = useState<number>(1);
-  const [silver, setSilver] = useState<number>(1500);
-  const [shards, setShards] = useState<number>(2);
-  const [bestBossDamage, setBestBossDamage] = useState<number>(0);
+  const [stage, setStage] = useState<number>(saved?.stage ?? 1);
+  const [dungeonFloor, setDungeonFloor] = useState<number>(saved?.dungeonFloor ?? 1);
+  const [silver, setSilver] = useState<number>(saved?.silver ?? 1500);
+  const [shards, setShards] = useState<number>(saved?.shards ?? 2);
+  const [bestBossDamage, setBestBossDamage] = useState<number>(saved?.bestBossDamage ?? 0);
   const [totalBossDamage, setTotalBossDamage] = useState<number>(0);
 
-  const [roster, setRoster] = useState<OwnedHero[]>(() => createStarterRoster());
-  const [teamIds, setTeamIds] = useState<string[]>(() =>
-    createStarterRoster().map((h) => h.instanceId)
+  const [roster, setRoster] = useState<OwnedHero[]>(() => saved?.roster ?? createStarterRoster());
+  const [teamIds, setTeamIds] = useState<string[]>(
+    () => saved?.teamIds ?? createStarterRoster().map((h) => h.instanceId)
   );
+  const [artifacts, setArtifacts] = useState<Artifact[]>(
+    () => saved?.artifacts ?? createStarterArtifacts()
+  );
+  const [selectedHeroForGear, setSelectedHeroForGear] = useState<string>(
+    () => (saved?.roster?.[0]?.instanceId ?? createStarterRoster()[0].instanceId)
+  );
+
   const [summonBanner, setSummonBanner] = useState<string>('');
   const [inspectedSkillDesc, setInspectedSkillDesc] = useState<string>('');
+  const [backupText, setBackupText] = useState<string>('');
+  const [backupStatus, setBackupStatus] = useState<string>('');
 
   const [units, setUnits] = useState<BattleUnit[]>([]);
   const [activeUid, setActiveUid] = useState<string | null>(null);
@@ -56,6 +87,27 @@ export default function App() {
   const totalBossDamageRef = useRef(0);
   totalBossDamageRef.current = totalBossDamage;
 
+  // Автосохранение прогресса
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        SAVE_KEY,
+        JSON.stringify({
+          stage,
+          dungeonFloor,
+          silver,
+          shards,
+          bestBossDamage,
+          roster,
+          teamIds,
+          artifacts
+        })
+      );
+    } catch {
+      // Игнорируем ошибку квоты хранилища
+    }
+  }, [stage, dungeonFloor, silver, shards, bestBossDamage, roster, teamIds, artifacts]);
+
   const addPop = (targetUid: string, text: string, color: string) => {
     const id = Math.random().toString(36).slice(2);
     setPops((prev) => [...prev, { id, targetUid, text, color }]);
@@ -64,9 +116,32 @@ export default function App() {
     }, 850);
   };
 
+  const applyDamageWithShield = (unit: BattleUnit, dmg: number) => {
+    let remDmg = dmg;
+    let newShield = unit.shieldHp;
+    if (newShield > 0) {
+      if (newShield >= remDmg) {
+        newShield -= remDmg;
+        remDmg = 0;
+      } else {
+        remDmg -= newShield;
+        newShield = 0;
+      }
+    }
+    const newHp = Math.max(0, unit.currentHp - remDmg);
+    const updatedEffects =
+      newShield <= 0 ? unit.effects.filter((e) => e.type !== 'SHIELD') : unit.effects;
+    return {
+      newHp,
+      newShield,
+      actualHpLoss: unit.currentHp - newHp,
+      updatedEffects
+    };
+  };
+
   const summonHero = () => {
     if (shards <= 0) {
-      setSummonBanner('Не хватает осколков! Выбивай их в Кампании и на Клановом Боссе.');
+      setSummonBanner('Не хватает осколков! Фарми их в Кампании или на Клановом Боссе.');
       return;
     }
     setShards((s) => s - 1);
@@ -78,17 +153,41 @@ export default function App() {
       rank: 4
     };
     setRoster((prev) => [...prev, newHero]);
-    setSummonBanner(`Призван: ${pickedTpl.name} (${pickedTpl.role})!`);
+    setSelectedHeroForGear(newHero.instanceId);
+    setSummonBanner(`Призван: ${pickedTpl.name} (${pickedTpl.role})`);
   };
 
   const upgradeHeroLevel = (instanceId: string) => {
     const hero = roster.find((h) => h.instanceId === instanceId);
     if (!hero) return;
-    const cost = 400 + (hero.level - 1) * 250;
+    const cost = 350 + (hero.level - 1) * 200;
     if (silver < cost || hero.level >= 15) return;
     setSilver((s) => s - cost);
     setRoster((prev) =>
       prev.map((h) => (h.instanceId === instanceId ? { ...h, level: h.level + 1 } : h))
+    );
+  };
+
+  const toggleEquipArtifact = (artId: string, heroInstanceId: string) => {
+    setArtifacts((prev) =>
+      prev.map((a) => {
+        if (a.id !== artId) return a;
+        if (a.equippedBy === heroInstanceId) {
+          return { ...a, equippedBy: undefined };
+        }
+        return { ...a, equippedBy: heroInstanceId };
+      })
+    );
+  };
+
+  const upgradeArtifact = (artId: string) => {
+    const art = artifacts.find((a) => a.id === artId);
+    if (!art || art.level >= 12) return;
+    const cost = 250 + (art.level - 1) * 180;
+    if (silver < cost) return;
+    setSilver((s) => s - cost);
+    setArtifacts((prev) =>
+      prev.map((a) => (a.id === artId ? { ...a, level: a.level + 1 } : a))
     );
   };
 
@@ -108,13 +207,15 @@ export default function App() {
   const buildActivePlayerTeam = (): BattleUnit[] => {
     const chosen = roster.filter((h) => teamIds.includes(h.instanceId)).slice(0, 4);
     const list = chosen.length > 0 ? chosen : roster.slice(0, 4);
-    return list.map((h, idx) => buildBattleUnitFromOwned(h, idx));
+    return list.map((h, idx) => buildBattleUnitFromOwned(h, artifacts, idx));
   };
 
-  const startBattle = (selectedMode: BattleMode, selectedStage = stage) => {
+  const startBattle = (selectedMode: BattleMode, levelNum = 1) => {
     busyRef.current = false;
     setMode(selectedMode);
-    setStage(selectedStage);
+    if (selectedMode === 'CAMPAIGN') setStage(levelNum);
+    if (selectedMode === 'DUNGEON') setDungeonFloor(levelNum);
+
     setActiveUid(null);
     setAttackingUid(null);
     setWinner(null);
@@ -125,13 +226,17 @@ export default function App() {
     const enemies =
       selectedMode === 'CLAN_BOSS'
         ? createClanBossEnemies()
-        : createCampaignEnemies(selectedStage);
+        : selectedMode === 'DUNGEON'
+        ? createDungeonBoss(levelNum)
+        : createCampaignEnemies(levelNum);
 
     setTargetEnemyUid(enemies[0].uid);
     setLog(
       selectedMode === 'CLAN_BOSS'
-        ? 'Атака Кланового Босса! Набей максимум урона!'
-        : `Кампания — Этап ${selectedStage}`
+        ? 'Клановый Босс: нанеси максимум урона!'
+        : selectedMode === 'DUNGEON'
+        ? `Подземелье — Этаж ${levelNum} (фарм артефактов)`
+        : `Кампания — Этап ${levelNum}`
     );
     setUnits([...buildActivePlayerTeam(), ...enemies]);
     setScreen('BATTLE');
@@ -139,11 +244,12 @@ export default function App() {
 
   const finishBattleWithResult = (side: 'PLAYER' | 'ENEMY') => {
     setWinner(side);
+
     if (mode === 'CLAN_BOSS') {
       const dmg = totalBossDamageRef.current;
       setBestBossDamage((prev) => Math.max(prev, dmg));
-      const earnedSilver = Math.max(300, Math.round(dmg / 250));
-      const earnedShards = dmg >= 300000 ? 2 : dmg >= 100000 ? 1 : 0;
+      const earnedSilver = Math.max(250, Math.round(dmg / 80));
+      const earnedShards = dmg >= 75000 ? 2 : dmg >= 25000 ? 1 : 0;
       setSilver((s) => s + earnedSilver);
       setShards((sh) => sh + earnedShards);
       setRewardText(
@@ -154,8 +260,22 @@ export default function App() {
       return;
     }
 
+    if (mode === 'DUNGEON') {
+      if (side === 'PLAYER') {
+        const drop = generateArtifact(dungeonFloor);
+        const earnedSilver = 350 + dungeonFloor * 150;
+        setArtifacts((prev) => [...prev, drop]);
+        setSilver((s) => s + earnedSilver);
+        setDungeonFloor((fl) => Math.min(5, fl + 1));
+        setRewardText(`Дроп: ${drop.name} • +${earnedSilver} серебра`);
+      } else {
+        setRewardText('Босс подземелья пробил пачку — одень сеты и качни уровень');
+      }
+      return;
+    }
+
     if (side === 'PLAYER') {
-      const earnedSilver = 500 + stage * 250;
+      const earnedSilver = 450 + stage * 200;
       const earnedShards = stage % 2 === 0 ? 1 : 0;
       setSilver((s) => s + earnedSilver);
       setShards((sh) => sh + earnedShards);
@@ -164,7 +284,7 @@ export default function App() {
         `Награда: +${earnedSilver} серебра${earnedShards ? ` и +${earnedShards} осколок` : ''}`
       );
     } else {
-      setRewardText('Прокачай героев в разделе Герои или смени состав пачки');
+      setRewardText('Прокачай героев, надень шмот или смени состав пачки');
     }
   };
 
@@ -203,7 +323,7 @@ export default function App() {
         }
 
         return prev.map((u) =>
-          u.isDead ? u : { ...u, turnMeter: u.turnMeter + getEffectiveSpeed(u) * 0.035 }
+          u.isDead ? u : { ...u, turnMeter: u.turnMeter + getEffectiveSpeed(u) * 0.06 }
         );
       });
     }, Math.max(16, 42 / speedMult));
@@ -220,27 +340,50 @@ export default function App() {
       prev.map((u) => {
         if (u.uid !== uid) return u;
         let hp = u.currentHp;
+        let shield = u.shieldHp;
+
         const poisons = u.effects.filter((e) => e.type === 'POISON').length;
         if (poisons > 0) {
-          const dmg = Math.round(u.maxHp * 0.05 * poisons);
+          const hasDefDown = u.effects.some((e) => e.type === 'DEF_DOWN');
+          const gnishakBonus = hasDefDown ? 1.25 : 1;
+          const dmg = Math.round(u.maxHp * 0.05 * poisons * gnishakBonus);
           hp = Math.max(0, hp - dmg);
           if (u.team === 'ENEMY') {
             setTotalBossDamage((d) => d + dmg);
           }
           addPop(u.uid, `-${dmg} ЯД`, '#84cc16');
         }
+
         if (hp <= 0) {
           diedPoison = true;
-          return { ...u, currentHp: 0, isDead: true, turnMeter: 0, effects: [] };
+          return { ...u, currentHp: 0, shieldHp: 0, isDead: true, turnMeter: 0, effects: [] };
         }
+
+        // Пассивка Эгиды: щит самому слабому союзнику при своём ходе
+        if (u.heroInstanceId?.includes('aegis')) {
+          const shieldAmt = Math.round(u.maxHp * 0.14);
+          shield += shieldAmt;
+          addPop(u.uid, `+${shieldAmt} ЩИТ`, '#fb923c');
+        }
+
         if (u.effects.some((e) => e.type === 'STUN')) {
           stunned = true;
           addPop(u.uid, 'СТАН!', '#f59e0b');
         }
+
+        const updatedEffects = u.effects
+          .map((e) => ({ ...e, turns: e.turns - 1 }))
+          .filter((e) => e.turns > 0);
+
+        if (!updatedEffects.some((e) => e.type === 'SHIELD')) {
+          shield = 0;
+        }
+
         return {
           ...u,
           currentHp: hp,
-          effects: u.effects.map((e) => ({ ...e, turns: e.turns - 1 })).filter((e) => e.turns > 0),
+          shieldHp: shield,
+          effects: updatedEffects,
           skills: u.skills.map((s) => ({ ...s, currentCooldown: Math.max(0, s.currentCooldown - 1) }))
         };
       })
@@ -305,7 +448,10 @@ export default function App() {
         }
         const targetIds = new Set(targets.map((t) => t.uid));
 
-        return prev.map((u) => {
+        let totalDealtByCaster = 0;
+        let anyCritLanded = false;
+
+        const nextUnits = prev.map((u) => {
           let next =
             u.uid === caster.uid
               ? {
@@ -324,16 +470,25 @@ export default function App() {
               addPop(next.uid, `+${skill.tmChange}% ХОД`, '#38bdf8');
             }
             if (skill.healPercent) {
-              const heal = Math.round(next.maxHp * (skill.healPercent / 100));
+              const healBoost = caster.heroInstanceId?.includes('apostol') ? 1.15 : 1;
+              const heal = Math.round(next.maxHp * (skill.healPercent / 100) * healBoost);
               next = { ...next, currentHp: Math.min(next.maxHp, next.currentHp + heal) };
               addPop(next.uid, `+${heal}`, '#4ade80');
             }
             if (skill.applyEffect) {
+              const eff = skill.applyEffect;
+              const addedShield = eff.shieldPercentHp
+                ? Math.round(next.maxHp * (eff.shieldPercentHp / 100))
+                : 0;
+              if (addedShield > 0) {
+                addPop(next.uid, `+${addedShield} ЩИТ`, '#fb923c');
+              }
               next = {
                 ...next,
+                shieldHp: next.shieldHp + addedShield,
                 effects: [
-                  ...next.effects.filter((e) => e.type !== skill.applyEffect!.type),
-                  { type: skill.applyEffect.type, turns: skill.applyEffect.turns, isDebuff: false }
+                  ...next.effects.filter((e) => e.type !== eff.type),
+                  { type: eff.type, turns: eff.turns, isDebuff: false }
                 ]
               };
             }
@@ -344,15 +499,26 @@ export default function App() {
           let totalDmg = 0;
           let crit = false;
           let weak = false;
+          const bonusDebuffChance = caster.heroInstanceId?.includes('tayrel') ? 15 : 0;
 
           for (let i = 0; i < hits; i++) {
             const res = calculateDamage(caster, next, skill.multiplier);
             totalDmg += res.damage;
-            if (res.isCrit) crit = true;
+            if (res.isCrit) {
+              crit = true;
+              anyCritLanded = true;
+            }
             if (res.isWeak) weak = true;
 
             if (skill.applyEffect && skill.applyEffect.isDebuff) {
-              if (checkDebuffLanded(caster.acc, next.res, skill.applyEffect.chance)) {
+              if (
+                checkDebuffLanded(
+                  caster.acc,
+                  next.res,
+                  skill.applyEffect.chance,
+                  bonusDebuffChance
+                )
+              ) {
                 const stack = skill.applyEffect.type === 'POISON';
                 const baseEff = stack
                   ? next.effects
@@ -370,16 +536,31 @@ export default function App() {
             }
           }
 
+          // Взрыв ядов у Токсина
+          if (skill.detonatePoisons) {
+            const poisonCount = next.effects.filter((e) => e.type === 'POISON').length;
+            if (poisonCount > 0) {
+              const detDmg = Math.round(next.maxHp * 0.04 * poisonCount);
+              totalDmg += detDmg;
+              next = {
+                ...next,
+                effects: next.effects.filter((e) => e.type !== 'POISON')
+              };
+              addPop(next.uid, `ВЗРЫВ -${detDmg}`, '#a3e635');
+            }
+          }
+
           if (skill.tmChange && skill.tmChange < 0) {
             next = { ...next, turnMeter: Math.max(0, next.turnMeter + skill.tmChange) };
           }
 
-          const actualDmg = Math.min(next.currentHp, totalDmg);
+          const dmgResult = applyDamageWithShield(next, totalDmg);
+          totalDealtByCaster += totalDmg;
+
           if (caster.team === 'PLAYER' && next.team === 'ENEMY') {
-            setTotalBossDamage((d) => d + actualDmg);
+            setTotalBossDamage((d) => d + dmgResult.actualHpLoss);
           }
 
-          const newHp = Math.max(0, next.currentHp - totalDmg);
           addPop(
             next.uid,
             crit ? `КРИТ -${totalDmg}` : weak ? `СЛАБ -${totalDmg}` : `-${totalDmg}`,
@@ -388,10 +569,25 @@ export default function App() {
 
           return {
             ...next,
-            currentHp: newHp,
-            isDead: newHp <= 0,
-            effects: newHp <= 0 ? [] : next.effects
+            currentHp: dmgResult.newHp,
+            shieldHp: dmgResult.newShield,
+            isDead: dmgResult.newHp <= 0,
+            effects: dmgResult.newHp <= 0 ? [] : dmgResult.updatedEffects
           };
+        });
+
+        // Кража жизни (сет) и пассивки залива хода
+        return nextUnits.map((u) => {
+          if (u.uid !== caster.uid || u.isDead) return u;
+          let updated = { ...u };
+          if (updated.lifestealPct && totalDealtByCaster > 0) {
+            const vampHeal = Math.max(1, Math.round(totalDealtByCaster * (updated.lifestealPct / 100)));
+            updated.currentHp = Math.min(updated.maxHp, updated.currentHp + vampHeal);
+          }
+          if (updated.heroInstanceId?.includes('kyle') && anyCritLanded) {
+            updated.turnMeter = Math.min(120, updated.turnMeter + 10);
+          }
+          return updated;
         });
       });
 
@@ -402,11 +598,265 @@ export default function App() {
     }, Math.max(160, 320 / speedMult));
   };
 
+  // Экран Бэкапа / Сейвов
+  if (screen === 'BACKUP') {
+    const currentSnapshot = JSON.stringify({
+      stage,
+      dungeonFloor,
+      silver,
+      shards,
+      bestBossDamage,
+      roster,
+      teamIds,
+      artifacts
+    });
+
+    const handleImport = () => {
+      try {
+        const parsed = JSON.parse(backupText);
+        if (typeof parsed.silver === 'number') setSilver(parsed.silver);
+        if (typeof parsed.shards === 'number') setShards(parsed.shards);
+        if (typeof parsed.stage === 'number') setStage(parsed.stage);
+        if (typeof parsed.dungeonFloor === 'number') setDungeonFloor(parsed.dungeonFloor);
+        if (typeof parsed.bestBossDamage === 'number') setBestBossDamage(parsed.bestBossDamage);
+        if (Array.isArray(parsed.roster) && parsed.roster.length > 0) setRoster(parsed.roster);
+        if (Array.isArray(parsed.teamIds) && parsed.teamIds.length > 0) setTeamIds(parsed.teamIds);
+        if (Array.isArray(parsed.artifacts)) setArtifacts(parsed.artifacts);
+        setBackupStatus('Прогресс успешно загружен из JSON!');
+      } catch {
+        setBackupStatus('Ошибка: проверь формат JSON-строки.');
+      }
+    };
+
+    return (
+      <div style={{
+        width: '100vw',
+        height: '100dvh',
+        background: '#090d16',
+        color: '#f8fafc',
+        padding: '8px 14px',
+        boxSizing: 'border-box',
+        fontFamily: 'system-ui, sans-serif',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8
+      }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <button
+            onClick={() => setScreen('MENU')}
+            style={{ background: '#1e293b', color: '#fbbf24', border: '1px solid #334155', borderRadius: 7, padding: '4px 10px', fontWeight: 900, fontSize: 11 }}
+          >
+            ← Меню
+          </button>
+          <span style={{ fontWeight: 900, fontSize: 13 }}>СОХРАНЕНИЕ И БЭКАП (JSON)</span>
+          <span style={{ fontSize: 10, color: '#4ade80' }}>Автосохранение активно</span>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            onClick={() => {
+              setBackupText(currentSnapshot);
+              setBackupStatus('Свежий сейв выведен в поле ниже — скопируй его.');
+            }}
+            style={{ background: '#fbbf24', color: '#090d16', border: 'none', borderRadius: 7, padding: '6px 12px', fontWeight: 900, fontSize: 11 }}
+          >
+            Сформировать бэкап
+          </button>
+          <button
+            onClick={handleImport}
+            style={{ background: '#38bdf8', color: '#090d16', border: 'none', borderRadius: 7, padding: '6px 12px', fontWeight: 900, fontSize: 11 }}
+          >
+            Восстановить из текста
+          </button>
+        </div>
+
+        {backupStatus && <div style={{ fontSize: 11, color: '#fbbf24' }}>{backupStatus}</div>}
+
+        <textarea
+          value={backupText || currentSnapshot}
+          onChange={(e) => setBackupText(e.target.value)}
+          style={{
+            flex: 1,
+            background: '#0f172a',
+            color: '#cbd5e1',
+            border: '1px solid #334155',
+            borderRadius: 8,
+            padding: 8,
+            fontSize: 10,
+            resize: 'none'
+          }}
+        />
+      </div>
+    );
+  }
+
+  // Экран Шмота / Артефактов
+  if (screen === 'GEAR') {
+    const targetHero = roster.find((h) => h.instanceId === selectedHeroForGear) || roster[0];
+    const heroFull = getHeroFullStats(targetHero, artifacts);
+
+    return (
+      <div style={{
+        width: '100vw',
+        height: '100dvh',
+        background: 'linear-gradient(180deg, #0f172a 0%, #090d16 100%)',
+        color: '#f8fafc',
+        padding: '8px 14px',
+        boxSizing: 'border-box',
+        fontFamily: 'system-ui, sans-serif',
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden'
+      }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              onClick={() => setScreen('MENU')}
+              style={{ background: '#1e293b', color: '#fbbf24', border: '1px solid #334155', borderRadius: 7, padding: '4px 10px', fontWeight: 900, fontSize: 11 }}
+            >
+              ← Меню
+            </button>
+            <span style={{ fontWeight: 900, fontSize: 13 }}>АРТЕФАКТЫ И СЕТЫ</span>
+          </div>
+          <div style={{ fontSize: 11, fontWeight: 800 }}>🪙 {silver.toLocaleString('ru-RU')}</div>
+        </div>
+
+        {/* Выбор героя */}
+        <div style={{ display: 'flex', gap: 6, marginBottom: 6, overflowX: 'auto' }}>
+          {roster.map((h) => {
+            const s = getHeroFullStats(h, artifacts);
+            const active = h.instanceId === targetHero.instanceId;
+            return (
+              <button
+                key={h.instanceId}
+                onClick={() => setSelectedHeroForGear(h.instanceId)}
+                style={{
+                  background: active ? '#fbbf24' : '#1e293b',
+                  color: active ? '#090d16' : '#f8fafc',
+                  border: '1px solid #334155',
+                  borderRadius: 7,
+                  padding: '4px 9px',
+                  fontSize: 10,
+                  fontWeight: 900,
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                {s.tpl.name} (Ур.{h.level})
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Итоговые статы выбранного героя */}
+        <div style={{
+          background: 'rgba(15, 23, 42, 0.9)',
+          border: '1px solid #334155',
+          borderRadius: 8,
+          padding: '5px 10px',
+          fontSize: 10,
+          marginBottom: 6,
+          display: 'flex',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 6
+        }}>
+          <span>HP: <b>{heroFull.maxHp}</b></span>
+          <span>ATK: <b>{heroFull.atk}</b></span>
+          <span>DEF: <b>{heroFull.def}</b></span>
+          <span>SPD: <b>{heroFull.spd}</b></span>
+          <span>КРИТ: <b>{heroFull.critRate}% / {heroFull.critDmg}%</b></span>
+          <span>МЕТК: <b>{heroFull.acc}</b></span>
+          {heroFull.lifestealPct > 0 && <span style={{ color: '#4ade80' }}>Вампиризм {heroFull.lifestealPct}%</span>}
+        </div>
+
+        {/* Список артефактов */}
+        <div style={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: 'auto',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(2, 1fr)',
+          gap: 7
+        }}>
+          {artifacts.map((art) => {
+            const b = getArtifactScaledBonus(art);
+            const equippedHere = art.equippedBy === targetHero.instanceId;
+            const equippedElsewhere = art.equippedBy && art.equippedBy !== targetHero.instanceId;
+            const upCost = 250 + (art.level - 1) * 180;
+
+            return (
+              <div
+                key={art.id}
+                style={{
+                  background: 'rgba(15, 23, 42, 0.92)',
+                  border: equippedHere ? '1px solid #4ade80' : '1px solid #1e293b',
+                  borderRadius: 9,
+                  padding: '7px 9px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between'
+                }}
+              >
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 900 }}>
+                    <span>{art.name}</span>
+                    <span style={{ color: '#fbbf24' }}>+{art.level}</span>
+                  </div>
+                  <div style={{ fontSize: 9, color: '#38bdf8', marginTop: 1 }}>
+                    {GEAR_SET_LABELS[art.set]} • {GEAR_SLOT_LABELS[art.slot]}
+                  </div>
+                  <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 2 }}>
+                    HP +{b.hp} • ATK +{b.atk} • DEF +{b.def} • SPD +{b.spd} • CDMG +{b.critDmg}% • ACC +{b.acc}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                  <button
+                    onClick={() => toggleEquipArtifact(art.id, targetHero.instanceId)}
+                    style={{
+                      flex: 1,
+                      background: equippedHere ? '#334155' : '#fbbf24',
+                      color: equippedHere ? '#f8fafc' : '#090d16',
+                      border: 'none',
+                      borderRadius: 6,
+                      padding: '4px 7px',
+                      fontSize: 10,
+                      fontWeight: 900
+                    }}
+                  >
+                    {equippedHere ? 'Снять' : equippedElsewhere ? 'Переодеть' : 'Надеть'}
+                  </button>
+                  <button
+                    disabled={silver < upCost || art.level >= 12}
+                    onClick={() => upgradeArtifact(art.id)}
+                    style={{
+                      background: '#0f172a',
+                      color: art.level >= 12 ? '#64748b' : '#4ade80',
+                      border: '1px solid #334155',
+                      borderRadius: 6,
+                      padding: '4px 7px',
+                      fontSize: 10,
+                      fontWeight: 800,
+                      opacity: silver < upCost || art.level >= 12 ? 0.5 : 1
+                    }}
+                  >
+                    {art.level >= 12 ? 'МАКС' : `+Ур (🪙 ${upCost})`}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  // Главное меню
   if (screen === 'MENU') {
     const activeTeamNames = roster
       .filter((h) => teamIds.includes(h.instanceId))
       .map((h) => {
-        const s = getHeroScaledStats(h);
+        const s = getHeroFullStats(h, artifacts);
         return `${s.tpl.name} (${h.level} ур.)`;
       });
 
@@ -419,124 +869,131 @@ export default function App() {
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
-        padding: '8px 16px',
+        padding: '8px 14px',
         boxSizing: 'border-box',
         fontFamily: 'system-ui, sans-serif',
         color: '#f8fafc',
         overflow: 'hidden'
       }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div>
-            <div style={{ fontSize: 17, fontWeight: 900, color: '#fbbf24', letterSpacing: 1 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 16, fontWeight: 900, color: '#fbbf24', letterSpacing: 1 }}>
               STICKMAN RAID
             </div>
-            <div style={{ fontSize: 10, color: '#94a3b8' }}>
+            <div style={{ fontSize: 10, color: '#94a3b8', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               Рекорд КБ: {bestBossDamage.toLocaleString('ru-RU')} • Пачка ({activeTeamNames.length}/4): {activeTeamNames.join(', ')}
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
             <button
               onClick={() => setScreen('ROSTER')}
-              style={{
-                background: '#1e293b',
-                color: '#fbbf24',
-                border: '1px solid #475569',
-                borderRadius: 8,
-                padding: '5px 10px',
-                fontSize: 11,
-                fontWeight: 900
-              }}
+              style={{ background: '#1e293b', color: '#fbbf24', border: '1px solid #475569', borderRadius: 7, padding: '4px 8px', fontSize: 10, fontWeight: 900 }}
             >
-              Герои и Призыв
+              Герои
             </button>
-            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, padding: '5px 9px', fontSize: 11, fontWeight: 800 }}>
+            <button
+              onClick={() => setScreen('GEAR')}
+              style={{ background: '#1e293b', color: '#4ade80', border: '1px solid #475569', borderRadius: 7, padding: '4px 8px', fontSize: 10, fontWeight: 900 }}
+            >
+              Шмот ({artifacts.length})
+            </button>
+            <button
+              onClick={() => setScreen('BACKUP')}
+              style={{ background: '#1e293b', color: '#cbd5e1', border: '1px solid #475569', borderRadius: 7, padding: '4px 8px', fontSize: 10, fontWeight: 800 }}
+            >
+              Сейв
+            </button>
+            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 7, padding: '4px 8px', fontSize: 10, fontWeight: 800 }}>
               🪙 {silver.toLocaleString('ru-RU')}
             </div>
-            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8, padding: '5px 9px', fontSize: 11, fontWeight: 800, color: '#38bdf8' }}>
+            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 7, padding: '4px 8px', fontSize: 10, fontWeight: 800, color: '#38bdf8' }}>
               💎 {shards}
             </div>
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, margin: '6px 0' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, margin: '6px 0' }}>
           <div style={{
-            background: 'rgba(15, 23, 42, 0.9)',
+            background: 'rgba(15, 23, 42, 0.92)',
             border: '1px solid #334155',
-            borderRadius: 12,
-            padding: 12,
+            borderRadius: 11,
+            padding: 10,
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between'
           }}>
             <div>
-              <div style={{ fontSize: 14, fontWeight: 900, color: '#fbbf24' }}>КАМПАНИЯ</div>
-              <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 3 }}>
-                Этап {stage} из 10 — фарм серебра и осколков
-              </div>
-              <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 4 }}>
-                Чётные этапы дают +1 осколок для призыва новых стикменов
+              <div style={{ fontSize: 13, fontWeight: 900, color: '#fbbf24' }}>КАМПАНИЯ</div>
+              <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 3 }}>Этап {stage} из 10</div>
+              <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 3 }}>
+                Серебро и осколки за прохождение
               </div>
             </div>
             <button
               onClick={() => startBattle('CAMPAIGN', stage)}
-              style={{
-                marginTop: 10,
-                background: '#fbbf24',
-                color: '#090d16',
-                border: 'none',
-                borderRadius: 9,
-                padding: '8px 12px',
-                fontWeight: 900,
-                fontSize: 12
-              }}
+              style={{ marginTop: 8, background: '#fbbf24', color: '#090d16', border: 'none', borderRadius: 8, padding: '7px 10px', fontWeight: 900, fontSize: 11 }}
             >
-              В БОЙ (ЭТАП {stage})
+              БОЙ (ЭТАП {stage})
             </button>
           </div>
 
           <div style={{
-            background: 'rgba(15, 23, 42, 0.9)',
-            border: '1px solid #7f1d1d',
-            borderRadius: 12,
-            padding: 12,
+            background: 'rgba(15, 23, 42, 0.92)',
+            border: '1px solid #1e3a8a',
+            borderRadius: 11,
+            padding: 10,
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between'
           }}>
             <div>
-              <div style={{ fontSize: 14, fontWeight: 900, color: '#f43f5e' }}>КЛАНОВЫЙ БОСС</div>
-              <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 3 }}>
-                Бой на общий урон — проверь пачку и забери награды
+              <div style={{ fontSize: 13, fontWeight: 900, color: '#38bdf8' }}>ПОДЗЕМЕЛЬЕ</div>
+              <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 3 }}>Этаж {dungeonFloor} из 5</div>
+              <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 3 }}>
+                Фарм артефактов и сетов шмота
               </div>
-              <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 4 }}>
-                От 100k урона: +1 осколок • От 300k урона: +2 осколка
+            </div>
+            <button
+              onClick={() => startBattle('DUNGEON', dungeonFloor)}
+              style={{ marginTop: 8, background: '#38bdf8', color: '#090d16', border: 'none', borderRadius: 8, padding: '7px 10px', fontWeight: 900, fontSize: 11 }}
+            >
+              ФАРМ (ЭТАЖ {dungeonFloor})
+            </button>
+          </div>
+
+          <div style={{
+            background: 'rgba(15, 23, 42, 0.92)',
+            border: '1px solid #7f1d1d',
+            borderRadius: 11,
+            padding: 10,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between'
+          }}>
+            <div>
+              <div style={{ fontSize: 13, fontWeight: 900, color: '#f43f5e' }}>КЛАНОВЫЙ БОСС</div>
+              <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 3 }}>Забег на общий урон</div>
+              <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 3 }}>
+                Осколки за 25k и 75k урона
               </div>
             </div>
             <button
               onClick={() => startBattle('CLAN_BOSS')}
-              style={{
-                marginTop: 10,
-                background: '#f43f5e',
-                color: '#fff',
-                border: 'none',
-                borderRadius: 9,
-                padding: '8px 12px',
-                fontWeight: 900,
-                fontSize: 12
-              }}
+              style={{ marginTop: 8, background: '#f43f5e', color: '#fff', border: 'none', borderRadius: 8, padding: '7px 10px', fontWeight: 900, fontSize: 11 }}
             >
-              АТАКОВАТЬ БОССА
+              АТАКОВАТЬ КБ
             </button>
           </div>
         </div>
 
-        <div style={{ fontSize: 10, color: '#64748b', textAlign: 'center' }}>
-          Во время боя под каждым навыком написана его суть (AOE, -DEF, Яд, Стан, +ход)
+        <div style={{ fontSize: 9, color: '#64748b', textAlign: 'center' }}>
+          Добавлены Токсин (взрыв ядов), Эгида (щиты), пассивки героев, артефакты с сетами и автосохранение
         </div>
       </div>
     );
   }
 
+  // Экран Героев и Призыва
   if (screen === 'ROSTER') {
     return (
       <div style={{
@@ -556,35 +1013,19 @@ export default function App() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <button
               onClick={() => setScreen('MENU')}
-              style={{
-                background: '#1e293b',
-                color: '#fbbf24',
-                border: '1px solid #334155',
-                borderRadius: 7,
-                padding: '4px 10px',
-                fontWeight: 900,
-                fontSize: 11
-              }}
+              style={{ background: '#1e293b', color: '#fbbf24', border: '1px solid #334155', borderRadius: 7, padding: '4px 10px', fontWeight: 900, fontSize: 11 }}
             >
               ← Меню
             </button>
             <span style={{ fontWeight: 900, fontSize: 13 }}>
-              ГЕРОИ И ПРИЗЫВ (В пачке: {teamIds.length}/4)
+              ГЕРОИ И ПРИЗЫВ (Пачка: {teamIds.length}/4)
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span style={{ fontSize: 11, fontWeight: 800 }}>🪙 {silver.toLocaleString('ru-RU')}</span>
             <button
               onClick={summonHero}
-              style={{
-                background: '#38bdf8',
-                color: '#090d16',
-                border: 'none',
-                borderRadius: 8,
-                padding: '5px 10px',
-                fontWeight: 900,
-                fontSize: 11
-              }}
+              style={{ background: '#38bdf8', color: '#090d16', border: 'none', borderRadius: 8, padding: '5px 10px', fontWeight: 900, fontSize: 11 }}
             >
               Призвать (💎 1) • Есть: {shards}
             </button>
@@ -612,13 +1053,12 @@ export default function App() {
           overflowY: 'auto',
           display: 'grid',
           gridTemplateColumns: 'repeat(2, 1fr)',
-          gap: 8,
-          paddingRight: 2
+          gap: 7
         }}>
           {roster.map((h) => {
-            const stats = getHeroScaledStats(h);
+            const stats = getHeroFullStats(h, artifacts);
             const inTeam = teamIds.includes(h.instanceId);
-            const upCost = 400 + (h.level - 1) * 250;
+            const upCost = 350 + (h.level - 1) * 200;
             return (
               <div
                 key={h.instanceId}
@@ -626,7 +1066,7 @@ export default function App() {
                   background: 'rgba(15, 23, 42, 0.92)',
                   border: inTeam ? '1px solid #fbbf24' : '1px solid #1e293b',
                   borderRadius: 10,
-                  padding: '8px 10px',
+                  padding: '7px 9px',
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between'
@@ -634,21 +1074,20 @@ export default function App() {
               >
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontWeight: 900, fontSize: 13, color: stats.tpl.color }}>
-                      {stats.tpl.name}{' '}
-                      <span style={{ color: '#e2e8f0', fontSize: 11 }}>Ур.{h.level}</span>
+                    <span style={{ fontWeight: 900, fontSize: 12, color: stats.tpl.color }}>
+                      {stats.tpl.name} <span style={{ color: '#e2e8f0', fontSize: 10 }}>Ур.{h.level}</span>
                     </span>
-                    <span style={{ fontSize: 10, color: '#94a3b8' }}>{stats.tpl.role}</span>
+                    <span style={{ fontSize: 9, color: '#94a3b8' }}>{stats.tpl.role}</span>
                   </div>
-                  <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 2 }}>
-                    HP {stats.maxHp} • ATK {stats.atk} • SPD {stats.spd} • Метк {stats.acc}
+                  <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 2 }}>
+                    HP {stats.maxHp} • ATK {stats.atk} • DEF {stats.def} • SPD {stats.spd} • ACC {stats.acc}
                   </div>
-                  <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 3 }}>
-                    {stats.tpl.skills.map((sk) => `${sk.name} (${sk.effectHint})`).join(' | ')}
+                  <div style={{ fontSize: 8, color: '#fbbf24', marginTop: 2 }}>
+                    Пассивка ({stats.tpl.passiveName}): {stats.tpl.passiveHint}
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', gap: 6, marginTop: 7 }}>
+                <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
                   <button
                     onClick={() => toggleHeroInTeam(h.instanceId)}
                     style={{
@@ -657,12 +1096,12 @@ export default function App() {
                       color: inTeam ? '#090d16' : '#f8fafc',
                       border: '1px solid #334155',
                       borderRadius: 7,
-                      padding: '4px 8px',
+                      padding: '4px 7px',
                       fontSize: 10,
                       fontWeight: 900
                     }}
                   >
-                    {inTeam ? 'В пачке ✓' : 'Взять в пачку'}
+                    {inTeam ? 'В пачке ✓' : 'В пачку'}
                   </button>
                   <button
                     disabled={silver < upCost || h.level >= 15}
@@ -672,7 +1111,7 @@ export default function App() {
                       color: h.level >= 15 ? '#64748b' : '#4ade80',
                       border: '1px solid #334155',
                       borderRadius: 7,
-                      padding: '4px 8px',
+                      padding: '4px 7px',
                       fontSize: 10,
                       fontWeight: 800,
                       opacity: silver < upCost || h.level >= 15 ? 0.5 : 1
@@ -689,6 +1128,7 @@ export default function App() {
     );
   }
 
+  // Экран боя
   const activeUnit = units.find((u) => u.uid === activeUid);
   const manualTurn = activeUnit && activeUnit.team === 'PLAYER' && !isAuto;
   const players = units.filter((u) => u.team === 'PLAYER');
@@ -709,7 +1149,6 @@ export default function App() {
       userSelect: 'none',
       overflow: 'hidden'
     }}>
-      {/* Верхняя панель */}
       <div style={{
         display: 'flex',
         justifyContent: 'space-between',
@@ -727,21 +1166,15 @@ export default function App() {
               setActiveUid(null);
               setScreen('MENU');
             }}
-            style={{
-              background: '#1e293b',
-              color: '#fbbf24',
-              border: '1px solid #334155',
-              borderRadius: 7,
-              padding: '3px 8px',
-              fontWeight: 900,
-              fontSize: 11
-            }}
+            style={{ background: '#1e293b', color: '#fbbf24', border: '1px solid #334155', borderRadius: 7, padding: '3px 8px', fontWeight: 900, fontSize: 11 }}
           >
             Меню
           </button>
           <span style={{ color: '#38bdf8', fontWeight: 900, fontSize: 11, whiteSpace: 'nowrap' }}>
             {mode === 'CLAN_BOSS'
               ? `УРОН: ${totalBossDamage.toLocaleString('ru-RU')}`
+              : mode === 'DUNGEON'
+              ? `ДАНЖ ${dungeonFloor}`
               : `ЭТАП ${stage}`}
           </span>
           <span style={{ color: '#94a3b8', fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -779,23 +1212,25 @@ export default function App() {
             x{speedMult}
           </button>
           <button
-            onClick={() => startBattle(mode, mode === 'CAMPAIGN' && winner === 'PLAYER' ? stage - 1 : stage)}
-            style={{
-              background: '#1e293b',
-              color: '#e2e8f0',
-              border: '1px solid #334155',
-              borderRadius: 7,
-              padding: '4px 9px',
-              fontWeight: 800,
-              fontSize: 11
-            }}
+            onClick={() =>
+              startBattle(
+                mode,
+                mode === 'CAMPAIGN' && winner === 'PLAYER'
+                  ? Math.max(1, stage - 1)
+                  : mode === 'DUNGEON' && winner === 'PLAYER'
+                  ? Math.max(1, dungeonFloor - 1)
+                  : mode === 'DUNGEON'
+                  ? dungeonFloor
+                  : stage
+              )
+            }
+            style={{ background: '#1e293b', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 7, padding: '4px 9px', fontWeight: 800, fontSize: 11 }}
           >
             ↻
           </button>
         </div>
       </div>
 
-      {/* Арена боя */}
       <div style={{
         position: 'relative',
         flex: 1,
@@ -820,6 +1255,21 @@ export default function App() {
                 isAttacking={attackingUid === p.uid}
                 onSelect={() => {}}
               />
+              {p.shieldHp > 0 && !p.isDead && (
+                <div style={{
+                  position: 'absolute',
+                  bottom: 12,
+                  right: 2,
+                  background: 'rgba(251, 146, 60, 0.9)',
+                  color: '#090d16',
+                  fontSize: 8,
+                  fontWeight: 900,
+                  padding: '0 4px',
+                  borderRadius: 4
+                }}>
+                  🛡{p.shieldHp}
+                </div>
+              )}
               {pops.filter((x) => x.targetUid === p.uid).map((x) => (
                 <div key={x.id} style={{
                   position: 'absolute',
@@ -903,23 +1353,24 @@ export default function App() {
                 ? 'ПОБЕДА!'
                 : 'ПОРАЖЕНИЕ'}
             </div>
-            {rewardText && (
-              <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 6 }}>{rewardText}</div>
-            )}
+            {rewardText && <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 6 }}>{rewardText}</div>}
             <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
               <button
-                onClick={() => startBattle(mode, stage)}
-                style={{
-                  background: '#fbbf24',
-                  color: '#090d16',
-                  border: 'none',
-                  borderRadius: 9,
-                  padding: '8px 18px',
-                  fontWeight: 900,
-                  fontSize: 12
-                }}
+                onClick={() =>
+                  startBattle(
+                    mode,
+                    mode === 'DUNGEON'
+                      ? dungeonFloor
+                      : stage
+                  )
+                }
+                style={{ background: '#fbbf24', color: '#090d16', border: 'none', borderRadius: 9, padding: '8px 18px', fontWeight: 900, fontSize: 12 }}
               >
-                {mode === 'CAMPAIGN' && winner === 'PLAYER' ? `Этап ${stage}` : 'Ещё раз'}
+                {mode === 'CAMPAIGN' && winner === 'PLAYER'
+                  ? `Этап ${stage}`
+                  : mode === 'DUNGEON' && winner === 'PLAYER'
+                  ? `Этаж ${dungeonFloor}`
+                  : 'Ещё раз'}
               </button>
               <button
                 onClick={() => {
@@ -927,15 +1378,7 @@ export default function App() {
                   setActiveUid(null);
                   setScreen('MENU');
                 }}
-                style={{
-                  background: '#1e293b',
-                  color: '#f8fafc',
-                  border: '1px solid #334155',
-                  borderRadius: 9,
-                  padding: '8px 18px',
-                  fontWeight: 800,
-                  fontSize: 12
-                }}
+                style={{ background: '#1e293b', color: '#f8fafc', border: '1px solid #334155', borderRadius: 9, padding: '8px 18px', fontWeight: 800, fontSize: 12 }}
               >
                 В меню
               </button>
@@ -944,7 +1387,6 @@ export default function App() {
         )}
       </div>
 
-      {/* Нижняя панель навыков с читаемой сутью каждого скилла */}
       <div style={{
         minHeight: 54,
         background: 'rgba(15, 23, 42, 0.94)',
@@ -958,14 +1400,18 @@ export default function App() {
       }}>
         {activeUnit && activeUnit.team === 'PLAYER' ? (
           <>
-            <div style={{ minWidth: 0, marginRight: 8, maxWidth: 150 }}>
+            <div style={{ minWidth: 0, marginRight: 8, maxWidth: 165 }}>
               <div style={{ fontWeight: 900, fontSize: 12, color: activeUnit.color, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {activeUnit.name}
               </div>
               <div style={{ fontSize: 9, color: '#94a3b8', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {activeUnit.role}
               </div>
-              <div style={{ fontSize: 8, color: '#64748b' }}>Тап по врагу — цель</div>
+              {activeUnit.passiveHint && (
+                <div style={{ fontSize: 8, color: '#fbbf24', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  Пасс: {activeUnit.passiveHint}
+                </div>
+              )}
             </div>
             <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
               {activeUnit.skills.map((sk, idx) => {
