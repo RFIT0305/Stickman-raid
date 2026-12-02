@@ -49,7 +49,6 @@ export default function App() {
     setUnits(createTeams());
   };
 
-  // Автопереключение цели, если враг погиб
   useEffect(() => {
     const cur = units.find((u) => u.uid === targetEnemyUid);
     if (!cur || cur.isDead) {
@@ -58,7 +57,6 @@ export default function App() {
     }
   }, [units, targetEnemyUid]);
 
-  // Тики шкалы хода (Turn Meter)
   useEffect(() => {
     if (activeUid || winner || busyRef.current) return;
 
@@ -283,41 +281,44 @@ export default function App() {
   return (
     <div style={{
       width: '100vw',
-      height: '100vh',
+      height: '100dvh',
+      minHeight: '100dvh',
       background: 'linear-gradient(180deg, #0f172a 0%, #090d16 100%)',
       display: 'flex',
       flexDirection: 'column',
       justifyContent: 'space-between',
-      padding: '8px 14px',
+      padding: '6px 12px',
       boxSizing: 'border-box',
       fontFamily: 'system-ui, sans-serif',
-      userSelect: 'none'
+      userSelect: 'none',
+      overflow: 'hidden'
     }}>
       {/* Верхняя панель */}
       <div style={{
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
-        background: 'rgba(15, 23, 42, 0.85)',
+        background: 'rgba(15, 23, 42, 0.88)',
         border: '1px solid #1e293b',
-        borderRadius: 10,
-        padding: '6px 12px'
+        borderRadius: 9,
+        padding: '4px 10px',
+        flexShrink: 0
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={{ color: '#fbbf24', fontWeight: 900, fontSize: 14 }}>STICKMAN RAID</span>
-          <span style={{ color: '#94a3b8', fontSize: 12 }}>{log}</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden' }}>
+          <span style={{ color: '#fbbf24', fontWeight: 900, fontSize: 13, whiteSpace: 'nowrap' }}>STICKMAN RAID</span>
+          <span style={{ color: '#94a3b8', fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{log}</span>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
           <button
             onClick={() => setIsAuto(!isAuto)}
             style={{
               background: isAuto ? '#fbbf24' : '#1e293b',
               color: isAuto ? '#090d16' : '#e2e8f0',
               border: '1px solid #334155',
-              borderRadius: 8,
-              padding: '5px 12px',
+              borderRadius: 7,
+              padding: '4px 10px',
               fontWeight: 900,
-              fontSize: 12
+              fontSize: 11
             }}
           >
             АВТО
@@ -328,10 +329,10 @@ export default function App() {
               background: '#1e293b',
               color: '#38bdf8',
               border: '1px solid #334155',
-              borderRadius: 8,
-              padding: '5px 12px',
+              borderRadius: 7,
+              padding: '4px 10px',
               fontWeight: 900,
-              fontSize: 12
+              fontSize: 11
             }}
           >
             x{speedMult}
@@ -342,10 +343,10 @@ export default function App() {
               background: '#1e293b',
               color: '#e2e8f0',
               border: '1px solid #334155',
-              borderRadius: 8,
-              padding: '5px 10px',
+              borderRadius: 7,
+              padding: '4px 9px',
               fontWeight: 800,
-              fontSize: 12
+              fontSize: 11
             }}
           >
             ↻
@@ -357,17 +358,19 @@ export default function App() {
       <div style={{
         position: 'relative',
         flex: 1,
+        minHeight: 0,
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
-        padding: '0 28px',
-        margin: '6px 0',
-        borderRadius: 14,
+        padding: '2px 24px',
+        margin: '4px 0',
+        borderRadius: 12,
         border: '1px solid #1e293b',
-        background: 'radial-gradient(circle, rgba(30,41,59,0.5) 0%, rgba(9,13,22,1) 100%)'
+        background: 'radial-gradient(circle, rgba(30,41,59,0.5) 0%, rgba(9,13,22,1) 100%)',
+        overflow: 'hidden'
       }}>
         {/* Игрок */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '4px 16px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '2px 14px' }}>
           {players.map((p) => (
             <div key={p.uid} style={{ position: 'relative' }}>
               <Stickman
@@ -380,12 +383,12 @@ export default function App() {
               {pops.filter((x) => x.targetUid === p.uid).map((x) => (
                 <div key={x.id} style={{
                   position: 'absolute',
-                  top: 6,
+                  top: 4,
                   left: '50%',
                   transform: 'translateX(-50%)',
                   color: x.color,
                   fontWeight: 900,
-                  fontSize: 12,
+                  fontSize: 11,
                   whiteSpace: 'nowrap',
                   textShadow: '0 2px 4px #000',
                   pointerEvents: 'none'
@@ -397,10 +400,10 @@ export default function App() {
           ))}
         </div>
 
-        <div style={{ color: '#334155', fontWeight: 900, fontSize: 18 }}>VS</div>
+        <div style={{ color: '#334155', fontWeight: 900, fontSize: 16 }}>VS</div>
 
         {/* Враги */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '4px 16px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '2px 14px' }}>
           {enemies.map((e) => (
             <div key={e.uid} style={{ position: 'relative' }}>
               <Stickman
@@ -413,12 +416,12 @@ export default function App() {
               {pops.filter((x) => x.targetUid === e.uid).map((x) => (
                 <div key={x.id} style={{
                   position: 'absolute',
-                  top: 6,
+                  top: 4,
                   left: '50%',
                   transform: 'translateX(-50%)',
                   color: x.color,
                   fontWeight: 900,
-                  fontSize: 12,
+                  fontSize: 11,
                   whiteSpace: 'nowrap',
                   textShadow: '0 2px 4px #000',
                   pointerEvents: 'none'
@@ -440,23 +443,23 @@ export default function App() {
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            borderRadius: 14,
+            borderRadius: 12,
             zIndex: 30
           }}>
-            <div style={{ fontSize: 28, fontWeight: 900, color: winner === 'PLAYER' ? '#fbbf24' : '#f43f5e' }}>
+            <div style={{ fontSize: 26, fontWeight: 900, color: winner === 'PLAYER' ? '#fbbf24' : '#f43f5e' }}>
               {winner === 'PLAYER' ? 'ПОБЕДА!' : 'ПОРАЖЕНИЕ'}
             </div>
             <button
               onClick={restartBattle}
               style={{
-                marginTop: 14,
+                marginTop: 12,
                 background: '#fbbf24',
                 color: '#090d16',
                 border: 'none',
-                borderRadius: 10,
-                padding: '10px 24px',
+                borderRadius: 9,
+                padding: '8px 22px',
                 fontWeight: 900,
-                fontSize: 14
+                fontSize: 13
               }}
             >
               Играть снова
@@ -467,24 +470,25 @@ export default function App() {
 
       {/* Нижняя панель навыков */}
       <div style={{
-        height: 64,
-        background: 'rgba(15, 23, 42, 0.9)',
+        minHeight: 50,
+        background: 'rgba(15, 23, 42, 0.92)',
         border: '1px solid #1e293b',
-        borderRadius: 10,
-        padding: '6px 14px',
+        borderRadius: 9,
+        padding: '4px 12px',
         display: 'flex',
         justifyContent: 'space-between',
-        alignItems: 'center'
+        alignItems: 'center',
+        flexShrink: 0
       }}>
         {activeUnit && activeUnit.team === 'PLAYER' ? (
           <>
-            <div>
-              <div style={{ fontWeight: 900, fontSize: 14, color: activeUnit.color }}>
-                {activeUnit.name} <span style={{ color: '#94a3b8', fontSize: 11 }}>({activeUnit.role})</span>
+            <div style={{ minWidth: 0, marginRight: 10 }}>
+              <div style={{ fontWeight: 900, fontSize: 13, color: activeUnit.color, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {activeUnit.name} <span style={{ color: '#94a3b8', fontSize: 10 }}>({activeUnit.role})</span>
               </div>
-              <div style={{ fontSize: 10, color: '#64748b' }}>Нажми на врага для выбора цели</div>
+              <div style={{ fontSize: 9, color: '#64748b' }}>Тап по врагу — сменить цель</div>
             </div>
-            <div style={{ display: 'flex', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
               {activeUnit.skills.map((sk, idx) => {
                 const cd = sk.currentCooldown > 0;
                 return (
@@ -494,31 +498,34 @@ export default function App() {
                     onClick={() => castSkill(activeUnit, sk)}
                     style={{
                       position: 'relative',
-                      width: 120,
-                      height: 48,
-                      borderRadius: 8,
-                      border: cd ? '1px solid #1e293b' : '1px solid rgba(251, 191, 36, 0.5)',
+                      width: 112,
+                      height: 40,
+                      borderRadius: 7,
+                      border: cd ? '1px solid #1e293b' : '1px solid rgba(251, 191, 36, 0.55)',
                       background: cd ? '#090d16' : '#1e293b',
                       color: '#fff',
                       opacity: cd ? 0.55 : 1,
                       textAlign: 'left',
-                      padding: '4px 8px'
+                      padding: '3px 7px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'center'
                     }}
                   >
-                    <div style={{ fontSize: 10, fontWeight: 900, color: '#fbbf24' }}>A{idx + 1}</div>
-                    <div style={{ fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <div style={{ fontSize: 9, fontWeight: 900, color: '#fbbf24', lineHeight: 1.1 }}>A{idx + 1}</div>
+                    <div style={{ fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.2 }}>
                       {sk.name}
                     </div>
                     {cd && (
                       <div style={{
                         position: 'absolute',
                         inset: 0,
-                        background: 'rgba(0,0,0,0.75)',
-                        borderRadius: 8,
+                        background: 'rgba(0,0,0,0.78)',
+                        borderRadius: 7,
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        fontSize: 16,
+                        fontSize: 15,
                         fontWeight: 900,
                         color: '#fbbf24'
                       }}>
@@ -531,7 +538,7 @@ export default function App() {
             </div>
           </>
         ) : (
-          <div style={{ width: '100%', textAlign: 'center', fontSize: 12, color: '#64748b', fontWeight: 700 }}>
+          <div style={{ width: '100%', textAlign: 'center', fontSize: 11, color: '#64748b', fontWeight: 700 }}>
             {isAuto ? 'Идёт АВТО-БОЙ...' : 'Накопление шкалы хода...'}
           </div>
         )}
