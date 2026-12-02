@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ALL_GEAR_SLOTS,
   Artifact,
   AUTO_PRIORITY_LABELS,
   AutoPriority,
@@ -9,6 +10,7 @@ import {
   BossId,
   buildBattleUnitFromOwned,
   calculateDamage,
+  CampaignDifficulty,
   checkDebuffLanded,
   CombatStatEntry,
   createCampaignWave,
@@ -17,21 +19,29 @@ import {
   createStarterArtifacts,
   createStarterRoster,
   createTowerEnemies,
+  DIFFICULTY_INFO,
   generateArtifact,
-  GEAR_SET_LABELS,
+  GEAR_SET_MAP,
+  GEAR_SETS,
   GEAR_SLOT_LABELS,
+  GearSetId,
+  GearSlot,
   getArtifactScaledBonus,
   getEffectiveSpeed,
   getHeroFullStats,
   getTowerModifier,
+  ITEM_RARITY_INFO,
+  ItemRarity,
+  MAX_GEAR_LEVEL,
   MAX_HERO_LEVEL,
   OwnedHero,
   pickAutoSkill,
   RARITY_LABELS,
   Rarity,
+  rollBossShardsDrop,
+  rollRandomSubStats,
   rollSummonByShard,
   SHARD_INFO,
-  SHARD_PITY_LIMITS,
   ShardType,
   Skill,
   SummonLogEntry
@@ -47,6 +57,7 @@ interface PopText {
 
 interface AccountSaveData {
   stage: number;
+  difficulty: CampaignDifficulty;
   selectedBoss: BossId;
   bossTier: number;
   towerFloor: number;
@@ -54,7 +65,6 @@ interface AccountSaveData {
   ancientShards: number;
   voidShards: number;
   mythicShards: number;
-  pityByShard: Record<ShardType, number>;
   bestBossDamage: number;
   roster: OwnedHero[];
   teamPresets: [string[], string[], string[]];
@@ -62,10 +72,11 @@ interface AccountSaveData {
   artifacts: Artifact[];
   summonHistory: SummonLogEntry[];
   contractsDone: number;
+  autoSellRare: boolean;
 }
 
-const ACCOUNTS_KEY = 'stickman_raid_accounts_v7';
-const ACTIVE_ACC_KEY = 'stickman_raid_active_acc_v7';
+const ACCOUNTS_KEY = 'stickman_raid_accounts_v8';
+const ACTIVE_ACC_KEY = 'stickman_raid_active_acc_v8';
 const ACCOUNT_NAMES = ['Аккаунт 1', 'Аккаунт 2', 'Аккаунт 3'];
 
 const createDefaultAccountData = (): AccountSaveData => {
@@ -73,21 +84,22 @@ const createDefaultAccountData = (): AccountSaveData => {
   const starterIds = starterRoster.map((h) => h.instanceId);
   return {
     stage: 1,
+    difficulty: 'NORMAL',
     selectedBoss: 'GOLEM_SPD',
     bossTier: 1,
     towerFloor: 1,
-    silver: 3000,
-    ancientShards: 12,
-    voidShards: 6,
-    mythicShards: 3,
-    pityByShard: { ANCIENT: 0, VOID: 0, MYTHIC: 0 },
+    silver: 4500,
+    ancientShards: 15,
+    voidShards: 8,
+    mythicShards: 4,
     bestBossDamage: 0,
     roster: starterRoster,
     teamPresets: [starterIds, starterIds, starterIds],
     activePresetIdx: 0,
     artifacts: createStarterArtifacts(),
     summonHistory: [],
-    contractsDone: 0
+    contractsDone: 0,
+    autoSellRare: false
   };
 };
 
@@ -104,7 +116,7 @@ export default function App() {
       const presets: [string[], string[], string[]] =
         Array.isArray(cur.teamPresets) && cur.teamPresets.length === 3
           ? cur.teamPresets
-          : [cur.teamIds || [], cur.teamIds || [], cur.teamIds || []];
+          : [cur.roster.slice(0, 4).map((h) => h.instanceId), [], []];
       return { activeId, accountsMap: parsedMap, cur, presets };
     } catch {
       const fallback = createDefaultAccountData();
@@ -129,19 +141,20 @@ export default function App() {
   const [screen, setScreen] = useState<'MENU' | 'ROSTER' | 'GEAR' | 'BACKUP' | 'BATTLE'>('MENU');
   const [mode, setMode] = useState<BattleMode>('CAMPAIGN');
   const [stage, setStage] = useState<number>(initialLoad.cur.stage);
+  const [difficulty, setDifficulty] = useState<CampaignDifficulty>(
+    initialLoad.cur.difficulty || 'NORMAL'
+  );
   const [campaignWave, setCampaignWave] = useState<1 | 2>(1);
   const [selectedBoss, setSelectedBoss] = useState<BossId>(initialLoad.cur.selectedBoss);
   const [bossTier, setBossTier] = useState<number>(initialLoad.cur.bossTier);
   const [towerFloor, setTowerFloor] = useState<number>(initialLoad.cur.towerFloor);
   const [silver, setSilver] = useState<number>(initialLoad.cur.silver);
   const [contractsDone, setContractsDone] = useState<number>(initialLoad.cur.contractsDone || 0);
+  const [autoSellRare, setAutoSellRare] = useState<boolean>(Boolean(initialLoad.cur.autoSellRare));
 
   const [ancientShards, setAncientShards] = useState<number>(initialLoad.cur.ancientShards);
   const [voidShards, setVoidShards] = useState<number>(initialLoad.cur.voidShards);
   const [mythicShards, setMythicShards] = useState<number>(initialLoad.cur.mythicShards);
-  const [pityByShard, setPityByShard] = useState<Record<ShardType, number>>(
-    initialLoad.cur.pityByShard || { ANCIENT: 0, VOID: 0, MYTHIC: 0 }
-  );
   const [selectedShard, setSelectedShard] = useState<ShardType>('ANCIENT');
   const [rarityFilter, setRarityFilter] = useState<'ALL' | Rarity>('ALL');
   const [summonHistory, setSummonHistory] = useState<SummonLogEntry[]>(
@@ -166,6 +179,11 @@ export default function App() {
   const [selectedHeroForGear, setSelectedHeroForGear] = useState<string>(
     () => initialLoad.cur.roster[0]?.instanceId ?? ''
   );
+  const [gearSlotFilter, setGearSlotFilter] = useState<'ALL' | GearSlot>('ALL');
+  const [gearRarityFilter, setGearRarityFilter] = useState<'ALL' | ItemRarity>('ALL');
+  const [forgeSetId, setForgeSetId] = useState<GearSetId>('SET_01');
+  const [forgeSlot, setForgeSlot] = useState<GearSlot>('WEAPON');
+  const [forgeRarity, setForgeRarity] = useState<ItemRarity>('EPIC');
 
   const [summonBanner, setSummonBanner] = useState<string>('');
   const [inspectedSkillDesc, setInspectedSkillDesc] = useState<string>('');
@@ -195,6 +213,7 @@ export default function App() {
 
   const getCurrentSnapshot = (): AccountSaveData => ({
     stage,
+    difficulty,
     selectedBoss,
     bossTier,
     towerFloor,
@@ -202,14 +221,14 @@ export default function App() {
     ancientShards,
     voidShards,
     mythicShards,
-    pityByShard,
     bestBossDamage,
     roster,
     teamPresets,
     activePresetIdx,
     artifacts,
     summonHistory,
-    contractsDone
+    contractsDone,
+    autoSellRare
   });
 
   useEffect(() => {
@@ -224,6 +243,7 @@ export default function App() {
   }, [
     activeAccountId,
     stage,
+    difficulty,
     selectedBoss,
     bossTier,
     towerFloor,
@@ -231,14 +251,14 @@ export default function App() {
     ancientShards,
     voidShards,
     mythicShards,
-    pityByShard,
     bestBossDamage,
     roster,
     teamPresets,
     activePresetIdx,
     artifacts,
     summonHistory,
-    contractsDone
+    contractsDone,
+    autoSellRare
   ]);
 
   const switchAccount = (targetId: string) => {
@@ -254,16 +274,17 @@ export default function App() {
     setAccountsMap(nextMap);
     setActiveAccountId(targetId);
     setStage(nextData.stage);
+    setDifficulty(nextData.difficulty || 'NORMAL');
     setCampaignWave(1);
     setSelectedBoss(nextData.selectedBoss);
     setBossTier(nextData.bossTier);
     setTowerFloor(nextData.towerFloor);
     setSilver(nextData.silver);
     setContractsDone(nextData.contractsDone || 0);
+    setAutoSellRare(Boolean(nextData.autoSellRare));
     setAncientShards(nextData.ancientShards);
     setVoidShards(nextData.voidShards);
     setMythicShards(nextData.mythicShards);
-    setPityByShard(nextData.pityByShard || { ANCIENT: 0, VOID: 0, MYTHIC: 0 });
     setBestBossDamage(nextData.bestBossDamage);
     setRoster(nextData.roster);
     setTeamPresets(
@@ -285,6 +306,21 @@ export default function App() {
     if (type === 'MYTHIC') setMythicShards((s) => Math.max(0, s - 1));
     else if (type === 'VOID') setVoidShards((s) => Math.max(0, s - 1));
     else setAncientShards((s) => Math.max(0, s - 1));
+  };
+
+  const grantShard = (type: ShardType, amt = 1) => {
+    if (type === 'MYTHIC') setMythicShards((s) => s + amt);
+    else if (type === 'VOID') setVoidShards((s) => s + amt);
+    else setAncientShards((s) => s + amt);
+  };
+
+  const acceptDroppedArtifact = (art: Artifact) => {
+    if (autoSellRare && art.rarity === 'RARE') {
+      setSilver((s) => s + 220);
+      return `Авто-продажа Редкой вещи (+220 серебра)`;
+    }
+    setArtifacts((prev) => [...prev, art]);
+    return `${art.name} [${ITEM_RARITY_INFO[art.rarity].label}]`;
   };
 
   const recordStat = (uid: string, name: string, dmgAdd: number, healAdd: number) => {
@@ -352,8 +388,7 @@ export default function App() {
       return;
     }
     spendShard(selectedShard);
-    const { template, nextPityByShard, wasPity } = rollSummonByShard(selectedShard, pityByShard);
-    setPityByShard(nextPityByShard);
+    const { template, wasRareRare } = rollSummonByShard(selectedShard);
 
     const startRank =
       template.rarity === 'MYTHIC'
@@ -369,6 +404,7 @@ export default function App() {
       baseId: template.baseId,
       level: 1,
       rank: startRank,
+      skillBooks: 0,
       autoPriority: 'SMART'
     };
     setRoster((prev) => [...prev, newHero]);
@@ -379,12 +415,25 @@ export default function App() {
         heroName: template.name,
         rarity: template.rarity,
         shard: selectedShard,
-        wasPity
+        wasPity: wasRareRare
       },
       ...prev.slice(0, 24)
     ]);
     setSummonBanner(
-      `${wasPity ? '★ ПО ГАРАНТУ ★ ' : ''}[${RARITY_LABELS[template.rarity].label}]: ${template.name} (${template.role})`
+      `[${RARITY_LABELS[template.rarity].label}]: ${template.name} (${template.role})`
+    );
+  };
+
+  const upgradeSkillBooks = (instanceId: string) => {
+    const hero = roster.find((h) => h.instanceId === instanceId);
+    if (!hero || (hero.skillBooks || 0) >= 8) return;
+    const cost = 500 + (hero.skillBooks || 0) * 250;
+    if (silver < cost) return;
+    setSilver((s) => s - cost);
+    setRoster((prev) =>
+      prev.map((h) =>
+        h.instanceId === instanceId ? { ...h, skillBooks: (h.skillBooks || 0) + 1 } : h
+      )
     );
   };
 
@@ -422,8 +471,8 @@ export default function App() {
       prev.map((a) => (a.equippedBy === instanceId ? { ...a, equippedBy: undefined } : a))
     );
     setSilver((s) => s + silverGain);
-    if (stats.tpl.rarity === 'MYTHIC') setVoidShards((v) => v + 1);
-    else if (stats.tpl.rarity === 'LEGENDARY') setAncientShards((a) => a + 1);
+    if (stats.tpl.rarity === 'MYTHIC') grantShard('MYTHIC', 1);
+    else if (stats.tpl.rarity === 'LEGENDARY') grantShard('VOID', 1);
     setSummonBanner(`Распылён ${stats.tpl.name}: +${silverGain} серебра`);
   };
 
@@ -461,22 +510,45 @@ export default function App() {
     }
   };
 
+  const forgeItemInSmithy = () => {
+    const cost =
+      forgeRarity === 'MYTHIC'
+        ? 2200
+        : forgeRarity === 'LEGENDARY'
+        ? 1400
+        : forgeRarity === 'EPIC'
+        ? 850
+        : 450;
+    if (silver < cost) return;
+    setSilver((s) => s - cost);
+    const created = generateArtifact(Math.max(1, bossTier), forgeSetId, forgeSlot, forgeRarity);
+    setArtifacts((prev) => [...prev, created]);
+    setSummonBanner(`Выковано: ${created.name} [${ITEM_RARITY_INFO[created.rarity].label}]`);
+  };
+
+  const rerollSubStat = (artId: string, idx: number) => {
+    const cost = 450;
+    if (silver < cost) return;
+    setSilver((s) => s - cost);
+    setArtifacts((prev) =>
+      prev.map((a) => {
+        if (a.id !== artId) return a;
+        const mult = ITEM_RARITY_INFO[a.rarity].statMult;
+        const replacement = rollRandomSubStats(1, mult)[0];
+        const nextSubs = [...(a.subStats || [])];
+        nextSubs[idx] = replacement;
+        return { ...a, subStats: nextSubs };
+      })
+    );
+  };
+
   const autoEquipBestForHero = (heroInstanceId: string) => {
     const hero = roster.find((h) => h.instanceId === heroInstanceId);
     if (!hero) return;
     const s = getHeroFullStats(hero, artifacts);
-    const preferredSet: GearSet =
-      s.tpl.role.includes('Заливщик')
-        ? 'SPEED'
-        : s.tpl.role.includes('Ядовик') || s.tpl.role.includes('Контроллер')
-        ? 'ACCURACY'
-        : s.tpl.role.includes('Щитовик') || s.tpl.role.includes('Лекарь')
-        ? 'LIFESTEAL'
-        : 'CRIT_DMG';
-
-    const slots: GearSlot[] = ['WEAPON', 'ARMOR', 'BOOTS', 'GLOVES'];
     const scoreArt = (a: Artifact) => {
       const b = getArtifactScaledBonus(a);
+      const rBonus = ITEM_RARITY_INFO[a.rarity].statMult * 40;
       return (
         b.atk * 1.4 +
         b.hp * 0.12 +
@@ -484,12 +556,12 @@ export default function App() {
         b.spd * 12 +
         b.critDmg * 8 +
         b.acc * 5 +
-        (a.set === preferredSet ? 120 : 0)
+        rBonus
       );
     };
 
     const pickIds = new Set<string>();
-    for (const sl of slots) {
+    for (const sl of ALL_GEAR_SLOTS) {
       const candidates = artifacts.filter(
         (a) => a.slot === sl && (!a.equippedBy || a.equippedBy === heroInstanceId)
       );
@@ -528,8 +600,8 @@ export default function App() {
 
   const upgradeArtifact = (artId: string) => {
     const art = artifacts.find((a) => a.id === artId);
-    if (!art || art.level >= 12) return;
-    const cost = 250 + (art.level - 1) * 180;
+    if (!art || art.level >= MAX_GEAR_LEVEL) return;
+    const cost = 220 + (art.level - 1) * 140;
     if (silver < cost) return;
     setSilver((s) => s - cost);
     setArtifacts((prev) =>
@@ -616,7 +688,7 @@ export default function App() {
         ? createSelectedBossEnemies(selectedBoss, levelNum)
         : selectedMode === 'TOWER'
         ? createTowerEnemies(levelNum)
-        : createCampaignWave(levelNum, waveNum);
+        : createCampaignWave(levelNum, waveNum, difficulty);
 
     const prof = BOSS_PROFILES.find((b) => b.id === selectedBoss) || BOSS_PROFILES[0];
     const twMod = getTowerModifier(levelNum);
@@ -628,7 +700,7 @@ export default function App() {
         ? `Босс: ${prof.name} (Ур.${levelNum}) • Окно уязвимости каждые 6 ударов`
         : selectedMode === 'TOWER'
         ? `Башня Этаж ${levelNum} • ${twMod.label}`
-        : `Кампания — Этап ${levelNum} (Волна ${waveNum}/2)`
+        : `Кампания (${DIFFICULTY_INFO[difficulty].label}) — Этап ${levelNum} (Волна ${waveNum}/2)`
     );
     setUnits([...buildActivePlayerTeam(carryTeam), ...enemies]);
     setScreen('BATTLE');
@@ -638,8 +710,13 @@ export default function App() {
     setContractsDone((c) => c + 1);
     const silverGain = 650 + contractsDone * 120;
     setSilver((s) => s + silverGain);
-    setAncientShards((a) => a + 1);
-    setSummonBanner(`Контракт выполнен: +${silverGain} серебра и +1 Древний осколок`);
+    grantShard('ANCIENT', 1);
+    setSummonBanner(`Контракт выполнен: +${silverGain} серебра и +1 Редкий (Древний) осколок`);
+  };
+
+  const formatShardDropsText = (drops: ShardType[]) => {
+    if (drops.length === 0) return '';
+    return ' • Осколки: ' + drops.map((d) => SHARD_INFO[d].label).join(', ');
   };
 
   const finishBattleWithResult = (side: 'PLAYER' | 'ENEMY') => {
@@ -657,20 +734,12 @@ export default function App() {
       const dmg = totalBossDamageRef.current;
       setBestBossDamage((prev) => Math.max(prev, dmg));
       const earnedSilver = Math.max(250, Math.round(dmg / 90));
-      let dropMsg = '';
-      if (dmg >= 90000) {
-        setMythicShards((m) => m + 1);
-        setVoidShards((v) => v + 1);
-        dropMsg = ' • +1 Миф. и +1 Войд осколок';
-      } else if (dmg >= 35000) {
-        setVoidShards((v) => v + 1);
-        dropMsg = ' • +1 Войд осколок';
-      } else {
-        setAncientShards((a) => a + 1);
-        dropMsg = ' • +1 Древний осколок';
-      }
+      const rolledShards = rollBossShardsDrop();
+      rolledShards.forEach((sh) => grantShard(sh, 1));
       setSilver((s) => s + earnedSilver);
-      setRewardText(`Урон: ${dmg.toLocaleString('ru-RU')} | +${earnedSilver} серебра${dropMsg}`);
+      setRewardText(
+        `Урон: ${dmg.toLocaleString('ru-RU')} | +${earnedSilver} серебра${formatShardDropsText(rolledShards)}`
+      );
       return;
     }
 
@@ -678,21 +747,14 @@ export default function App() {
       const prof = BOSS_PROFILES.find((b) => b.id === selectedBoss) || BOSS_PROFILES[0];
       if (side === 'PLAYER') {
         const drop = generateArtifact(bossTier, prof.dropSet);
+        const dropLabel = acceptDroppedArtifact(drop);
         const earnedSilver = 400 + bossTier * 150;
-        setArtifacts((prev) => [...prev, drop]);
+        const rolledShards = rollBossShardsDrop();
+        rolledShards.forEach((sh) => grantShard(sh, 1));
         setSilver((s) => s + earnedSilver);
-        let shardText = '';
-        if (prof.bonusShard === 'MYTHIC') {
-          setMythicShards((m) => m + 1);
-          shardText = ' • +1 Мифический осколок';
-        } else if (prof.bonusShard === 'VOID') {
-          setVoidShards((v) => v + 1);
-          shardText = ' • +1 Войд осколок';
-        } else if (prof.bonusShard === 'ANCIENT') {
-          setAncientShards((a) => a + 1);
-          shardText = ' • +1 Древний осколок';
-        }
-        setRewardText(`Дроп: ${drop.name} • +${earnedSilver} серебра${shardText}`);
+        setRewardText(
+          `Дроп: ${dropLabel} • +${earnedSilver} серебра${formatShardDropsText(rolledShards)}`
+        );
       } else {
         setRewardText('Босс оказался сильнее — качни уровень, сеты и рейдовые статы');
       }
@@ -702,17 +764,13 @@ export default function App() {
     if (mode === 'TOWER') {
       if (side === 'PLAYER') {
         const earnedSilver = 350 + towerFloor * 140;
+        const rolledShards = rollBossShardsDrop();
+        rolledShards.forEach((sh) => grantShard(sh, 1));
         setSilver((s) => s + earnedSilver);
-        let bonus = '';
-        if (towerFloor % 3 === 0) {
-          setVoidShards((v) => v + 1);
-          bonus = ' • +1 Войд осколок';
-        } else {
-          setAncientShards((a) => a + 1);
-          bonus = ' • +1 Древний осколок';
-        }
         setTowerFloor((f) => Math.min(20, f + 1));
-        setRewardText(`Этаж пройден! +${earnedSilver} серебра${bonus}`);
+        setRewardText(
+          `Этаж пройден! +${earnedSilver} серебра${formatShardDropsText(rolledShards)}`
+        );
       } else {
         setRewardText('На этом этаже Башни нужен более высокий урон или контроль');
       }
@@ -720,18 +778,15 @@ export default function App() {
     }
 
     if (side === 'PLAYER') {
-      const earnedSilver = 500 + stage * 220;
-      let shardMsg = '';
-      if (stage % 4 === 0) {
-        setVoidShards((v) => v + 1);
-        shardMsg = ' и +1 Войд осколок';
-      } else if (stage % 2 === 0) {
-        setAncientShards((a) => a + 1);
-        shardMsg = ' и +1 Древний осколок';
-      }
+      const diffMult = DIFFICULTY_INFO[difficulty].rewardMult;
+      const earnedSilver = Math.round((500 + stage * 220) * diffMult);
+      const rolledShards = rollBossShardsDrop();
+      rolledShards.forEach((sh) => grantShard(sh, 1));
       setSilver((s) => s + earnedSilver);
       setStage((st) => Math.min(10, st + 1));
-      setRewardText(`Этап зачищен! +${earnedSilver} серебра${shardMsg}`);
+      setRewardText(
+        `Этап зачищен! +${earnedSilver} серебра${formatShardDropsText(rolledShards)}`
+      );
     } else {
       setRewardText('Прокачай героев, надень шмот или смени состав пачки');
     }
@@ -959,8 +1014,11 @@ export default function App() {
               addPop(next.uid, `+${skill.tmChange}% ХОД`, '#38bdf8');
             }
             if (skill.healPercent) {
-              const healBoost = caster.heroInstanceId?.includes('seraph') ? 1.15 : 1;
-              const heal = Math.round(next.maxHp * (skill.healPercent / 100) * healBoost);
+              const seraphBonus = caster.heroInstanceId?.includes('seraph') ? 1.15 : 1;
+              const gearHealBonus = 1 + (caster.healBonus || 0) / 100;
+              const heal = Math.round(
+                next.maxHp * (skill.healPercent / 100) * seraphBonus * gearHealBonus
+              );
               next = { ...next, currentHp: Math.min(next.maxHp, next.currentHp + heal) };
               addPop(next.uid, `+${heal}`, '#4ade80');
               recordStat(caster.uid, caster.name, 0, heal);
@@ -1145,14 +1203,8 @@ export default function App() {
         if (typeof parsed.ancientShards === 'number') setAncientShards(parsed.ancientShards);
         if (typeof parsed.voidShards === 'number') setVoidShards(parsed.voidShards);
         if (typeof parsed.mythicShards === 'number') setMythicShards(parsed.mythicShards);
-        if (parsed.pityByShard) {
-          setPityByShard({
-            ANCIENT: Number(parsed.pityByShard.ANCIENT) || 0,
-            VOID: Number(parsed.pityByShard.VOID) || 0,
-            MYTHIC: Number(parsed.pityByShard.MYTHIC) || 0
-          });
-        }
         if (typeof parsed.stage === 'number') setStage(parsed.stage);
+        if (parsed.difficulty) setDifficulty(parsed.difficulty);
         if (parsed.selectedBoss) setSelectedBoss(parsed.selectedBoss);
         if (typeof parsed.bossTier === 'number') setBossTier(parsed.bossTier);
         if (typeof parsed.towerFloor === 'number') setTowerFloor(parsed.towerFloor);
@@ -1279,6 +1331,20 @@ export default function App() {
   if (screen === 'GEAR') {
     const targetHero = roster.find((h) => h.instanceId === selectedHeroForGear) || roster[0];
     const heroFull = getHeroFullStats(targetHero, artifacts);
+    const forgeCost =
+      forgeRarity === 'MYTHIC'
+        ? 2200
+        : forgeRarity === 'LEGENDARY'
+        ? 1400
+        : forgeRarity === 'EPIC'
+        ? 850
+        : 450;
+
+    const filteredArtifacts = artifacts.filter((a) => {
+      if (gearSlotFilter !== 'ALL' && a.slot !== gearSlotFilter) return false;
+      if (gearRarityFilter !== 'ALL' && a.rarity !== gearRarityFilter) return false;
+      return true;
+    });
 
     return (
       <div
@@ -1295,7 +1361,7 @@ export default function App() {
           overflow: 'hidden'
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button
               onClick={() => setScreen('MENU')}
@@ -1311,9 +1377,25 @@ export default function App() {
             >
               ← Меню
             </button>
-            <span style={{ fontWeight: 900, fontSize: 13 }}>АРТЕФАКТЫ И РЕЙД-СТАТЫ</span>
+            <span style={{ fontWeight: 900, fontSize: 12 }}>
+              КУЗНИЦА (50 СЕТОВ) • СЛОТЫ И БИЖУТЕРИЯ
+            </span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+            <button
+              onClick={() => setAutoSellRare(!autoSellRare)}
+              style={{
+                background: autoSellRare ? '#4ade80' : '#1e293b',
+                color: autoSellRare ? '#090d16' : '#cbd5e1',
+                border: '1px solid #334155',
+                borderRadius: 7,
+                padding: '3px 7px',
+                fontSize: 9,
+                fontWeight: 900
+              }}
+            >
+              Авто-продажа Редких: {autoSellRare ? 'ВКЛ' : 'ВЫКЛ'}
+            </button>
             <button
               onClick={() => autoEquipBestForHero(targetHero.instanceId)}
               style={{
@@ -1322,7 +1404,7 @@ export default function App() {
                 border: 'none',
                 borderRadius: 7,
                 padding: '3px 8px',
-                fontSize: 10,
+                fontSize: 9,
                 fontWeight: 900
               }}
             >
@@ -1337,7 +1419,7 @@ export default function App() {
                   border: '1px solid #334155',
                   borderRadius: 7,
                   padding: '3px 8px',
-                  fontSize: 10,
+                  fontSize: 9,
                   fontWeight: 800
                 }}
               >
@@ -1348,7 +1430,73 @@ export default function App() {
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: 6, marginBottom: 6, overflowX: 'auto' }}>
+        <div
+          style={{
+            display: 'flex',
+            gap: 5,
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            background: 'rgba(15, 23, 42, 0.92)',
+            border: '1px solid #334155',
+            borderRadius: 8,
+            padding: '4px 8px',
+            marginBottom: 5,
+            fontSize: 9
+          }}
+        >
+          <span style={{ color: '#fbbf24', fontWeight: 900 }}>КОВКА:</span>
+          <select
+            value={forgeSetId}
+            onChange={(e) => setForgeSetId(e.target.value as GearSetId)}
+            style={{ background: '#090d16', color: '#f8fafc', border: '1px solid #334155', borderRadius: 5, padding: '2px 5px', fontSize: 9 }}
+          >
+            {GEAR_SETS.map((gs) => (
+              <option key={gs.id} value={gs.id}>
+                {gs.name} ({gs.piecesNeeded} шт.) — {gs.bonusLabel}
+              </option>
+            ))}
+          </select>
+          <select
+            value={forgeSlot}
+            onChange={(e) => setForgeSlot(e.target.value as GearSlot)}
+            style={{ background: '#090d16', color: '#38bdf8', border: '1px solid #334155', borderRadius: 5, padding: '2px 5px', fontSize: 9 }}
+          >
+            {ALL_GEAR_SLOTS.map((sl) => (
+              <option key={sl} value={sl}>
+                {GEAR_SLOT_LABELS[sl]}
+              </option>
+            ))}
+          </select>
+          <select
+            value={forgeRarity}
+            onChange={(e) => setForgeRarity(e.target.value as ItemRarity)}
+            style={{ background: '#090d16', color: ITEM_RARITY_INFO[forgeRarity].color, border: '1px solid #334155', borderRadius: 5, padding: '2px 5px', fontSize: 9 }}
+          >
+            {(['RARE', 'EPIC', 'LEGENDARY', 'MYTHIC'] as ItemRarity[]).map((ir) => (
+              <option key={ir} value={ir}>
+                {ITEM_RARITY_INFO[ir].label}
+              </option>
+            ))}
+          </select>
+          <button
+            disabled={silver < forgeCost}
+            onClick={forgeItemInSmithy}
+            style={{
+              background: '#4ade80',
+              color: '#090d16',
+              border: 'none',
+              borderRadius: 6,
+              padding: '3px 8px',
+              fontWeight: 900,
+              fontSize: 9,
+              opacity: silver < forgeCost ? 0.5 : 1
+            }}
+          >
+            Выковать (🪙 {forgeCost})
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: 5, marginBottom: 5, overflowX: 'auto' }}>
           {roster.map((h) => {
             const s = getHeroFullStats(h, artifacts);
             const active = h.instanceId === targetHero.instanceId;
@@ -1361,13 +1509,13 @@ export default function App() {
                   color: active ? '#090d16' : '#f8fafc',
                   border: '1px solid #334155',
                   borderRadius: 7,
-                  padding: '4px 9px',
-                  fontSize: 10,
+                  padding: '3px 8px',
+                  fontSize: 9,
                   fontWeight: 900,
                   whiteSpace: 'nowrap'
                 }}
               >
-                {s.tpl.name} (Ур.{h.level})
+                {s.tpl.name} (Ур.{h.level} • {s.equipped.length}/7)
               </button>
             );
           })}
@@ -1378,13 +1526,13 @@ export default function App() {
             background: 'rgba(15, 23, 42, 0.9)',
             border: '1px solid #334155',
             borderRadius: 8,
-            padding: '5px 10px',
-            fontSize: 10,
-            marginBottom: 6,
+            padding: '4px 9px',
+            fontSize: 9,
+            marginBottom: 5,
             display: 'flex',
             justifyContent: 'space-between',
             flexWrap: 'wrap',
-            gap: 6
+            gap: 5
           }}
         >
           <span>HP: <b>{heroFull.maxHp}</b></span>
@@ -1392,10 +1540,69 @@ export default function App() {
           <span>DEF: <b>{heroFull.def}</b></span>
           <span>SPD: <b>{heroFull.spd}</b></span>
           <span>КРИТ: <b>{heroFull.critRate}% / {heroFull.critDmg}%</b></span>
+          <span>МЕТК/СОПР: <b>{heroFull.acc} / {heroFull.res}</b></span>
           <span style={{ color: '#fbbf24' }}>Пробой: <b>{heroFull.armorPen}%</b></span>
           <span style={{ color: '#84cc16' }}>Яды: <b>+{heroFull.poisonPower}%</b></span>
-          <span style={{ color: '#f43f5e' }}>По боссам: <b>+{heroFull.bossBonus}%</b></span>
-          <span style={{ color: '#38bdf8' }}>Контр-ACC: <b>+{heroFull.controlAcc}</b></span>
+          <span style={{ color: '#f43f5e' }}>Боссы: <b>+{heroFull.bossBonus}%</b></span>
+          <span style={{ color: '#38bdf8' }}>Контр: <b>+{heroFull.controlAcc}</b></span>
+          <span style={{ color: '#c084fc' }}>Урон-: <b>{heroFull.dmgReduction}%</b></span>
+          <span style={{ color: '#4ade80' }}>Хил+: <b>+{heroFull.healBonus}%</b></span>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 4, flexWrap: 'wrap', marginBottom: 5 }}>
+          <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
+            <button
+              onClick={() => setGearSlotFilter('ALL')}
+              style={{
+                background: gearSlotFilter === 'ALL' ? '#334155' : '#0f172a',
+                color: '#f8fafc',
+                border: '1px solid #334155',
+                borderRadius: 5,
+                padding: '2px 6px',
+                fontSize: 8,
+                fontWeight: 800
+              }}
+            >
+              Все слоты
+            </button>
+            {ALL_GEAR_SLOTS.map((sl) => (
+              <button
+                key={sl}
+                onClick={() => setGearSlotFilter(sl)}
+                style={{
+                  background: gearSlotFilter === sl ? '#38bdf8' : '#0f172a',
+                  color: gearSlotFilter === sl ? '#090d16' : '#cbd5e1',
+                  border: '1px solid #334155',
+                  borderRadius: 5,
+                  padding: '2px 6px',
+                  fontSize: 8,
+                  fontWeight: 800
+                }}
+              >
+                {GEAR_SLOT_LABELS[sl]}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: 'flex', gap: 3 }}>
+            {(['ALL', 'RARE', 'EPIC', 'LEGENDARY', 'MYTHIC'] as const).map((ir) => (
+              <button
+                key={ir}
+                onClick={() => setGearRarityFilter(ir)}
+                style={{
+                  background: gearRarityFilter === ir ? '#334155' : '#0f172a',
+                  color: ir === 'ALL' ? '#f8fafc' : ITEM_RARITY_INFO[ir].color,
+                  border: '1px solid #334155',
+                  borderRadius: 5,
+                  padding: '2px 6px',
+                  fontSize: 8,
+                  fontWeight: 800
+                }}
+              >
+                {ir === 'ALL' ? 'Все редк.' : ITEM_RARITY_INFO[ir].label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div
@@ -1405,77 +1612,98 @@ export default function App() {
             overflowY: 'auto',
             display: 'grid',
             gridTemplateColumns: 'repeat(2, 1fr)',
-            gap: 7
+            gap: 6
           }}
         >
-          {artifacts.map((art) => {
+          {filteredArtifacts.map((art) => {
             const b = getArtifactScaledBonus(art);
+            const rInfo = ITEM_RARITY_INFO[art.rarity || 'RARE'];
+            const setDef = GEAR_SET_MAP[art.set] || GEAR_SETS[0];
             const equippedHere = art.equippedBy === targetHero.instanceId;
             const equippedElsewhere = art.equippedBy && art.equippedBy !== targetHero.instanceId;
-            const upCost = 250 + (art.level - 1) * 180;
-            const diffAtk = equippedHere ? -b.atk : b.atk;
-            const diffSpd = equippedHere ? -b.spd : b.spd;
+            const upCost = 220 + (art.level - 1) * 140;
 
             return (
               <div
                 key={art.id}
                 style={{
                   background: 'rgba(15, 23, 42, 0.92)',
-                  border: equippedHere ? '1px solid #4ade80' : '1px solid #1e293b',
+                  border: equippedHere ? `1.5px solid ${rInfo.color}` : `1px solid ${rInfo.color}55`,
                   borderRadius: 9,
-                  padding: '7px 9px',
+                  padding: '6px 8px',
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between'
                 }}
               >
                 <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 900 }}>
-                    <span>{art.name}</span>
-                    <span style={{ color: '#fbbf24' }}>+{art.level}</span>
-                  </div>
-                  <div style={{ fontSize: 9, color: '#38bdf8', marginTop: 1 }}>
-                    {GEAR_SET_LABELS[art.set]} • {GEAR_SLOT_LABELS[art.slot]} •{' '}
-                    <span style={{ color: diffAtk >= 0 ? '#4ade80' : '#f87171' }}>
-                      ATK {diffAtk >= 0 ? `+${diffAtk}` : diffAtk} / SPD {diffSpd >= 0 ? `+${diffSpd}` : diffSpd}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, fontWeight: 900 }}>
+                    <span style={{ color: rInfo.color }}>
+                      {art.name} {'★'.repeat(rInfo.stars)}
                     </span>
+                    <span style={{ color: '#fbbf24' }}>+{art.level}/{MAX_GEAR_LEVEL}</span>
                   </div>
-                  <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 2 }}>
+                  <div style={{ fontSize: 8, color: '#38bdf8', marginTop: 1 }}>
+                    {setDef.bonusLabel} ({setDef.piecesNeeded} шт.) • {GEAR_SLOT_LABELS[art.slot]}
+                  </div>
+                  <div style={{ fontSize: 8, color: '#cbd5e1', marginTop: 2 }}>
                     HP +{b.hp} • ATK +{b.atk} • DEF +{b.def} • SPD +{b.spd} • CDMG +{b.critDmg}% • ACC +{b.acc}
                   </div>
+                  {art.subStats && art.subStats.length > 0 && (
+                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 3 }}>
+                      {art.subStats.map((sub, sIdx) => (
+                        <button
+                          key={`${sub.key}_${sIdx}`}
+                          onClick={() => rerollSubStat(art.id, sIdx)}
+                          title="Перероллить доп. стат (450 серебра)"
+                          style={{
+                            background: '#090d16',
+                            color: '#fde047',
+                            border: '1px solid #334155',
+                            borderRadius: 4,
+                            padding: '1px 4px',
+                            fontSize: 8,
+                            fontWeight: 700
+                          }}
+                        >
+                          {sub.label} +{sub.value} ↻
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                <div style={{ display: 'flex', gap: 5, marginTop: 5 }}>
                   <button
                     onClick={() => toggleEquipArtifact(art.id, targetHero.instanceId)}
                     style={{
                       flex: 1,
-                      background: equippedHere ? '#334155' : '#fbbf24',
+                      background: equippedHere ? '#334155' : rInfo.color,
                       color: equippedHere ? '#f8fafc' : '#090d16',
                       border: 'none',
                       borderRadius: 6,
-                      padding: '4px 7px',
-                      fontSize: 10,
+                      padding: '3px 6px',
+                      fontSize: 9,
                       fontWeight: 900
                     }}
                   >
                     {equippedHere ? 'Снять' : equippedElsewhere ? 'Переодеть' : 'Надеть'}
                   </button>
                   <button
-                    disabled={silver < upCost || art.level >= 12}
+                    disabled={silver < upCost || art.level >= MAX_GEAR_LEVEL}
                     onClick={() => upgradeArtifact(art.id)}
                     style={{
                       background: '#0f172a',
-                      color: art.level >= 12 ? '#64748b' : '#4ade80',
+                      color: art.level >= MAX_GEAR_LEVEL ? '#64748b' : '#4ade80',
                       border: '1px solid #334155',
                       borderRadius: 6,
-                      padding: '4px 7px',
-                      fontSize: 10,
+                      padding: '3px 6px',
+                      fontSize: 9,
                       fontWeight: 800,
-                      opacity: silver < upCost || art.level >= 12 ? 0.5 : 1
+                      opacity: silver < upCost || art.level >= MAX_GEAR_LEVEL ? 0.5 : 1
                     }}
                   >
-                    {art.level >= 12 ? 'МАКС' : `+Ур (🪙 ${upCost})`}
+                    {art.level >= MAX_GEAR_LEVEL ? 'МАКС' : `+Ур (🪙 ${upCost})`}
                   </button>
                 </div>
               </div>
@@ -1608,7 +1836,7 @@ export default function App() {
                 fontWeight: 900
               }}
             >
-              Шмот ({artifacts.length})
+              Кузница ({artifacts.length})
             </button>
             <button
               onClick={() => setScreen('BACKUP')}
@@ -1633,8 +1861,8 @@ export default function App() {
             <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 7, padding: '4px 7px', fontSize: 10, fontWeight: 800, color: '#c084fc' }}>
               🟣 {voidShards}
             </div>
-            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 7, padding: '4px 7px', fontSize: 10, fontWeight: 800, color: '#f43f5e' }}>
-              🔴 {mythicShards}
+            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 7, padding: '4px 7px', fontSize: 10, fontWeight: 800, color: '#fbbf24' }}>
+              🟡 {mythicShards}
             </div>
           </div>
         </div>
@@ -1653,10 +1881,26 @@ export default function App() {
           >
             <div>
               <div style={{ fontSize: 12, fontWeight: 900, color: '#fbbf24' }}>КАМПАНИЯ</div>
-              <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 2 }}>Этап {stage}/10 • 2 волны</div>
-              <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 2 }}>
-                Серебро и осколки за зачистку
+              <div style={{ display: 'flex', gap: 3, marginTop: 4 }}>
+                {(['NORMAL', 'HARD', 'NIGHTMARE'] as CampaignDifficulty[]).map((df) => (
+                  <button
+                    key={df}
+                    onClick={() => setDifficulty(df)}
+                    style={{
+                      background: difficulty === df ? '#fbbf24' : '#0f172a',
+                      color: difficulty === df ? '#090d16' : '#cbd5e1',
+                      border: '1px solid #334155',
+                      borderRadius: 5,
+                      padding: '1px 5px',
+                      fontSize: 8,
+                      fontWeight: 900
+                    }}
+                  >
+                    {DIFFICULTY_INFO[df].label}
+                  </button>
+                ))}
               </div>
+              <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 4 }}>Этап {stage}/10 • 2 волны</div>
             </div>
             <button
               onClick={() => startBattle('CAMPAIGN', stage, 1)}
@@ -1745,7 +1989,7 @@ export default function App() {
                 Этаж {towerFloor}/20 • {getTowerModifier(towerFloor).label}
               </div>
               <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 2 }}>
-                Осколки за каждый этаж
+                Осколки по шансу с каждого босса
               </div>
             </div>
             <button
@@ -1804,7 +2048,7 @@ export default function App() {
         </div>
 
         <div style={{ fontSize: 9, color: '#64748b', textAlign: 'center' }}>
-          300 героев (60 редких • 60 эпиков • 165 легенд • 15 мификов) • Уровни до {MAX_HERO_LEVEL} • Гаранты 110 / 120 / 150
+          50 сетов • 7 слотов (вкл. Кольцо, Амулет, Знамя) • Шансы осколков: 10% / 1% / 0.1% / 0.01%
         </div>
       </div>
     );
@@ -1818,9 +2062,6 @@ export default function App() {
             const s = getHeroFullStats(h, artifacts);
             return s.tpl.rarity === rarityFilter;
           });
-
-    const curPity = pityByShard[selectedShard] || 0;
-    const curLimit = SHARD_PITY_LIMITS[selectedShard];
 
     return (
       <div
@@ -1908,9 +2149,7 @@ export default function App() {
             color: '#94a3b8'
           }}
         >
-          <span>
-            {SHARD_INFO[selectedShard].desc} • Гарант: <b>{curPity}/{curLimit}</b>
-          </span>
+          <span>{SHARD_INFO[selectedShard].desc}</span>
           <div style={{ display: 'flex', gap: 4 }}>
             {(['ALL', 'RARE', 'EPIC', 'LEGENDARY', 'MYTHIC'] as const).map((rf) => (
               <button
@@ -1966,6 +2205,7 @@ export default function App() {
             const inTeam = teamIds.includes(h.instanceId);
             const upCost = 220 + h.level * 95;
             const starCost = 800 + (h.rank - 3) * 600;
+            const bookCost = 500 + (h.skillBooks || 0) * 250;
 
             return (
               <div
@@ -1985,6 +2225,7 @@ export default function App() {
                     miniModel={stats.tpl.model}
                     miniColor={rarityInfo.color}
                     miniRarity={stats.tpl.rarity}
+                    miniAffinity={stats.tpl.affinity}
                   />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
@@ -2008,7 +2249,7 @@ export default function App() {
                       </span>
                     </div>
                     <div style={{ fontSize: 9, color: '#94a3b8' }}>
-                      {stats.tpl.role} • {stats.tpl.auraLabel}
+                      {stats.tpl.role} • Книги +{h.skillBooks || 0}/8 • {stats.tpl.auraLabel}
                     </div>
                     <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 1 }}>
                       HP {stats.maxHp} • ATK {stats.atk} • DEF {stats.def} • SPD {stats.spd} • Пробой {stats.armorPen}%
@@ -2080,6 +2321,24 @@ export default function App() {
                   >
                     +5
                   </button>
+                  {(h.skillBooks || 0) < 8 && (
+                    <button
+                      disabled={silver < bookCost}
+                      onClick={() => upgradeSkillBooks(h.instanceId)}
+                      style={{
+                        background: '#0f172a',
+                        color: '#c084fc',
+                        border: '1px solid #334155',
+                        borderRadius: 7,
+                        padding: '3px 6px',
+                        fontSize: 9,
+                        fontWeight: 800,
+                        opacity: silver < bookCost ? 0.5 : 1
+                      }}
+                    >
+                      Книга ({bookCost})
+                    </button>
+                  )}
                   {h.rank < 6 && (
                     <button
                       disabled={silver < starCost}
