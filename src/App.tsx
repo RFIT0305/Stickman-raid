@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Artifact,
+  AUTO_PRIORITY_LABELS,
+  AutoPriority,
   BattleMode,
   BattleUnit,
   buildBattleUnitFromOwned,
@@ -17,8 +19,13 @@ import {
   getArtifactScaledBonus,
   getEffectiveSpeed,
   getHeroFullStats,
-  HERO_CATALOG,
   OwnedHero,
+  pickAutoSkill,
+  RARITY_LABELS,
+  Rarity,
+  rollSummonByShard,
+  SHARD_INFO,
+  ShardType,
   Skill
 } from './battleData';
 import { Stickman } from './Stickman';
@@ -30,7 +37,7 @@ interface PopText {
   color: string;
 }
 
-const SAVE_KEY = 'stickman_raid_save_v2';
+const SAVE_KEY = 'stickman_raid_save_v4';
 
 export default function App() {
   const loadSaved = () => {
@@ -50,9 +57,17 @@ export default function App() {
   const [stage, setStage] = useState<number>(saved?.stage ?? 1);
   const [dungeonFloor, setDungeonFloor] = useState<number>(saved?.dungeonFloor ?? 1);
   const [silver, setSilver] = useState<number>(saved?.silver ?? 1500);
-  const [shards, setShards] = useState<number>(saved?.shards ?? 2);
+
+  const [ancientShards, setAncientShards] = useState<number>(saved?.ancientShards ?? 4);
+  const [voidShards, setVoidShards] = useState<number>(saved?.voidShards ?? 2);
+  const [mythicShards, setMythicShards] = useState<number>(saved?.mythicShards ?? 1);
+  const [mythicPity, setMythicPity] = useState<number>(saved?.mythicPity ?? 0);
+  const [selectedShard, setSelectedShard] = useState<ShardType>('ANCIENT');
+  const [rarityFilter, setRarityFilter] = useState<'ALL' | Rarity>('ALL');
+
   const [bestBossDamage, setBestBossDamage] = useState<number>(saved?.bestBossDamage ?? 0);
   const [totalBossDamage, setTotalBossDamage] = useState<number>(0);
+  const [bossTurnsCount, setBossTurnsCount] = useState<number>(0);
 
   const [roster, setRoster] = useState<OwnedHero[]>(() => saved?.roster ?? createStarterRoster());
   const [teamIds, setTeamIds] = useState<string[]>(
@@ -97,7 +112,10 @@ export default function App() {
           stage,
           dungeonFloor,
           silver,
-          shards,
+          ancientShards,
+          voidShards,
+          mythicShards,
+          mythicPity,
           bestBossDamage,
           roster,
           teamIds,
@@ -105,9 +123,30 @@ export default function App() {
         })
       );
     } catch {
-      // Игнорируем ошибку хранилища
+      // Игнорируем ошибку квоты хранилища
     }
-  }, [stage, dungeonFloor, silver, shards, bestBossDamage, roster, teamIds, artifacts]);
+  }, [
+    stage,
+    dungeonFloor,
+    silver,
+    ancientShards,
+    voidShards,
+    mythicShards,
+    mythicPity,
+    bestBossDamage,
+    roster,
+    teamIds,
+    artifacts
+  ]);
+
+  const getShardCount = (type: ShardType) =>
+    type === 'MYTHIC' ? mythicShards : type === 'VOID' ? voidShards : ancientShards;
+
+  const spendShard = (type: ShardType) => {
+    if (type === 'MYTHIC') setMythicShards((s) => Math.max(0, s - 1));
+    else if (type === 'VOID') setVoidShards((s) => Math.max(0, s - 1));
+    else setAncientShards((s) => Math.max(0, s - 1));
+  };
 
   const addPop = (targetUid: string, text: string, color: string) => {
     const id = Math.random().toString(36).slice(2);
@@ -152,21 +191,48 @@ export default function App() {
   };
 
   const summonHero = () => {
-    if (shards <= 0) {
-      setSummonBanner('Не хватает осколков! Фарми их в Кампании или на Клановом Боссе.');
+    if (getShardCount(selectedShard) <= 0) {
+      setSummonBanner(
+        `Нет осколков типа «${SHARD_INFO[selectedShard].label}»! Фарми их в боях.`
+      );
       return;
     }
-    setShards((s) => s - 1);
-    const pickedTpl = HERO_CATALOG[Math.floor(Math.random() * HERO_CATALOG.length)];
+    spendShard(selectedShard);
+    const { template, nextMythicPity } = rollSummonByShard(selectedShard, mythicPity);
+    setMythicPity(nextMythicPity);
+
+    const startRank =
+      template.rarity === 'MYTHIC'
+        ? 6
+        : template.rarity === 'LEGENDARY'
+        ? 5
+        : template.rarity === 'EPIC'
+        ? 4
+        : 3;
+
     const newHero: OwnedHero = {
       instanceId: `hero_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      baseId: pickedTpl.baseId,
+      baseId: template.baseId,
       level: 1,
-      rank: 4
+      rank: startRank,
+      autoPriority: 'SMART'
     };
     setRoster((prev) => [...prev, newHero]);
     setSelectedHeroForGear(newHero.instanceId);
-    setSummonBanner(`Призван: ${pickedTpl.name} (${pickedTpl.role})`);
+    setSummonBanner(
+      `Призван [${RARITY_LABELS[template.rarity].label}]: ${template.name} (${template.role})`
+    );
+  };
+
+  const cycleAutoPriority = (instanceId: string) => {
+    const order: AutoPriority[] = ['SMART', 'DEBUFF_FIRST', 'BUFF_FIRST', 'SAVE_A3'];
+    setRoster((prev) =>
+      prev.map((h) => {
+        if (h.instanceId !== instanceId) return h;
+        const curIdx = order.indexOf(h.autoPriority || 'SMART');
+        return { ...h, autoPriority: order[(curIdx + 1) % order.length] };
+      })
+    );
   };
 
   const upgradeHeroLevel = (instanceId: string) => {
@@ -189,6 +255,12 @@ export default function App() {
         }
         return { ...a, equippedBy: heroInstanceId };
       })
+    );
+  };
+
+  const unequipAllFromHero = (heroInstanceId: string) => {
+    setArtifacts((prev) =>
+      prev.map((a) => (a.equippedBy === heroInstanceId ? { ...a, equippedBy: undefined } : a))
     );
   };
 
@@ -236,6 +308,7 @@ export default function App() {
     setRewardText('');
     setInspectedSkillDesc('');
     setTotalBossDamage(0);
+    setBossTurnsCount(0);
 
     const enemies =
       selectedMode === 'CLAN_BOSS'
@@ -247,9 +320,9 @@ export default function App() {
     setTargetEnemyUid(enemies[0].uid);
     setLog(
       selectedMode === 'CLAN_BOSS'
-        ? 'Клановый Босс: нанеси максимум урона!'
+        ? 'Клановый Босс: ярость растёт каждые 3 хода!'
         : selectedMode === 'DUNGEON'
-        ? `Подземелье — Этаж ${levelNum} (фарм артефактов)`
+        ? `Подземелье — Этаж ${levelNum} (${enemies[0].name})`
         : `Кампания — Этап ${levelNum}`
     );
     setUnits([...buildActivePlayerTeam(), ...enemies]);
@@ -262,15 +335,21 @@ export default function App() {
     if (mode === 'CLAN_BOSS') {
       const dmg = totalBossDamageRef.current;
       setBestBossDamage((prev) => Math.max(prev, dmg));
-      const earnedSilver = Math.max(250, Math.round(dmg / 80));
-      const earnedShards = dmg >= 75000 ? 2 : dmg >= 25000 ? 1 : 0;
+      const earnedSilver = Math.max(250, Math.round(dmg / 90));
+      let dropMsg = '';
+      if (dmg >= 90000) {
+        setMythicShards((m) => m + 1);
+        setVoidShards((v) => v + 1);
+        dropMsg = ' • +1 Миф. и +1 Войд осколок';
+      } else if (dmg >= 35000) {
+        setVoidShards((v) => v + 1);
+        dropMsg = ' • +1 Войд осколок';
+      } else {
+        setAncientShards((a) => a + 1);
+        dropMsg = ' • +1 Древний осколок';
+      }
       setSilver((s) => s + earnedSilver);
-      setShards((sh) => sh + earnedShards);
-      setRewardText(
-        `Урон: ${dmg.toLocaleString('ru-RU')} | +${earnedSilver} серебра${
-          earnedShards ? ` и +${earnedShards} осколок` : ''
-        }`
-      );
+      setRewardText(`Урон: ${dmg.toLocaleString('ru-RU')} | +${earnedSilver} серебра${dropMsg}`);
       return;
     }
 
@@ -290,13 +369,17 @@ export default function App() {
 
     if (side === 'PLAYER') {
       const earnedSilver = 450 + stage * 200;
-      const earnedShards = stage % 2 === 0 ? 1 : 0;
+      let shardMsg = '';
+      if (stage % 4 === 0) {
+        setVoidShards((v) => v + 1);
+        shardMsg = ' и +1 Войд осколок';
+      } else if (stage % 2 === 0) {
+        setAncientShards((a) => a + 1);
+        shardMsg = ' и +1 Древний осколок';
+      }
       setSilver((s) => s + earnedSilver);
-      setShards((sh) => sh + earnedShards);
       setStage((st) => Math.min(10, st + 1));
-      setRewardText(
-        `Награда: +${earnedSilver} серебра${earnedShards ? ` и +${earnedShards} осколок` : ''}`
-      );
+      setRewardText(`Награда: +${earnedSilver} серебра${shardMsg}`);
     } else {
       setRewardText('Прокачай героев, надень шмот или смени состав пачки');
     }
@@ -355,6 +438,18 @@ export default function App() {
         if (u.uid !== uid) return u;
         let hp = u.currentHp;
         let shield = u.shieldHp;
+        let nextAtk = u.atk;
+
+        if (mode === 'CLAN_BOSS' && u.team === 'ENEMY') {
+          setBossTurnsCount((c) => {
+            const nextCount = c + 1;
+            if (nextCount % 3 === 0) {
+              addPop(u.uid, 'ЯРОСТЬ КБ!', '#f43f5e');
+            }
+            return nextCount;
+          });
+          nextAtk = Math.round(245 * (1 + Math.floor(bossTurnsCount / 3) * 0.14));
+        }
 
         const poisons = u.effects.filter((e) => e.type === 'POISON').length;
         if (poisons > 0) {
@@ -394,6 +489,7 @@ export default function App() {
 
         return {
           ...u,
+          atk: nextAtk,
           currentHp: hp,
           shieldHp: shield,
           effects: updatedEffects,
@@ -424,10 +520,7 @@ export default function App() {
 
       if (actor.team === 'ENEMY' || isAuto) {
         setTimeout(() => {
-          const avail = [...actor.skills]
-            .filter((s) => s.currentCooldown === 0)
-            .sort((a, b) => b.cooldown - a.cooldown);
-          castSkill(actor, avail[0] || actor.skills[0]);
+          castSkill(actor, pickAutoSkill(actor));
         }, Math.max(160, 420 / speedMult));
       }
     }, Math.max(100, 220 / speedMult));
@@ -627,7 +720,10 @@ export default function App() {
       stage,
       dungeonFloor,
       silver,
-      shards,
+      ancientShards,
+      voidShards,
+      mythicShards,
+      mythicPity,
       bestBossDamage,
       roster,
       teamIds,
@@ -638,7 +734,10 @@ export default function App() {
       try {
         const parsed = JSON.parse(backupText);
         if (typeof parsed.silver === 'number') setSilver(parsed.silver);
-        if (typeof parsed.shards === 'number') setShards(parsed.shards);
+        if (typeof parsed.ancientShards === 'number') setAncientShards(parsed.ancientShards);
+        if (typeof parsed.voidShards === 'number') setVoidShards(parsed.voidShards);
+        if (typeof parsed.mythicShards === 'number') setMythicShards(parsed.mythicShards);
+        if (typeof parsed.mythicPity === 'number') setMythicPity(parsed.mythicPity);
         if (typeof parsed.stage === 'number') setStage(parsed.stage);
         if (typeof parsed.dungeonFloor === 'number') setDungeonFloor(parsed.dungeonFloor);
         if (typeof parsed.bestBossDamage === 'number') setBestBossDamage(parsed.bestBossDamage);
@@ -776,7 +875,25 @@ export default function App() {
             </button>
             <span style={{ fontWeight: 900, fontSize: 13 }}>АРТЕФАКТЫ И СЕТЫ</span>
           </div>
-          <div style={{ fontSize: 11, fontWeight: 800 }}>🪙 {silver.toLocaleString('ru-RU')}</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {heroFull.equipped.length > 0 && (
+              <button
+                onClick={() => unequipAllFromHero(targetHero.instanceId)}
+                style={{
+                  background: '#1e293b',
+                  color: '#f87171',
+                  border: '1px solid #334155',
+                  borderRadius: 7,
+                  padding: '3px 8px',
+                  fontSize: 10,
+                  fontWeight: 800
+                }}
+              >
+                Снять весь шмот
+              </button>
+            )}
+            <div style={{ fontSize: 11, fontWeight: 800 }}>🪙 {silver.toLocaleString('ru-RU')}</div>
+          </div>
         </div>
 
         <div style={{ display: 'flex', gap: 6, marginBottom: 6, overflowX: 'auto' }}>
@@ -824,6 +941,7 @@ export default function App() {
           <span>SPD: <b>{heroFull.spd}</b></span>
           <span>КРИТ: <b>{heroFull.critRate}% / {heroFull.critDmg}%</b></span>
           <span>МЕТК: <b>{heroFull.acc}</b></span>
+          <span>СОПР: <b>{heroFull.res}</b></span>
           {heroFull.lifestealPct > 0 && (
             <span style={{ color: '#4ade80' }}>Вампиризм {heroFull.lifestealPct}%</span>
           )}
@@ -955,7 +1073,7 @@ export default function App() {
               {activeTeamNames.join(', ')}
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+          <div style={{ display: 'flex', gap: 5, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <button
               onClick={() => setScreen('ROSTER')}
               style={{
@@ -968,7 +1086,7 @@ export default function App() {
                 fontWeight: 900
               }}
             >
-              Герои
+              Герои (36)
             </button>
             <button
               onClick={() => setScreen('GEAR')}
@@ -998,30 +1116,17 @@ export default function App() {
             >
               Сейв
             </button>
-            <div
-              style={{
-                background: '#0f172a',
-                border: '1px solid #334155',
-                borderRadius: 7,
-                padding: '4px 8px',
-                fontSize: 10,
-                fontWeight: 800
-              }}
-            >
+            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 7, padding: '4px 7px', fontSize: 10, fontWeight: 800 }}>
               🪙 {silver.toLocaleString('ru-RU')}
             </div>
-            <div
-              style={{
-                background: '#0f172a',
-                border: '1px solid #334155',
-                borderRadius: 7,
-                padding: '4px 8px',
-                fontSize: 10,
-                fontWeight: 800,
-                color: '#38bdf8'
-              }}
-            >
-              💎 {shards}
+            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 7, padding: '4px 7px', fontSize: 10, fontWeight: 800, color: '#38bdf8' }}>
+              🔹 {ancientShards}
+            </div>
+            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 7, padding: '4px 7px', fontSize: 10, fontWeight: 800, color: '#c084fc' }}>
+              🟣 {voidShards}
+            </div>
+            <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 7, padding: '4px 7px', fontSize: 10, fontWeight: 800, color: '#f43f5e' }}>
+              🔴 {mythicShards}
             </div>
           </div>
         </div>
@@ -1077,7 +1182,7 @@ export default function App() {
               <div style={{ fontSize: 13, fontWeight: 900, color: '#38bdf8' }}>ПОДЗЕМЕЛЬЕ</div>
               <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 3 }}>Этаж {dungeonFloor} из 5</div>
               <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 3 }}>
-                Фарм артефактов и сетов шмота
+                Разные боссы и сеты артефактов
               </div>
             </div>
             <button
@@ -1110,9 +1215,9 @@ export default function App() {
           >
             <div>
               <div style={{ fontSize: 13, fontWeight: 900, color: '#f43f5e' }}>КЛАНОВЫЙ БОСС</div>
-              <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 3 }}>Забег на общий урон</div>
+              <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 3 }}>Нарастающая ярость</div>
               <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 3 }}>
-                Осколки за 25k и 75k урона
+                Войд и мифические осколки за урон
               </div>
             </div>
             <button
@@ -1134,13 +1239,21 @@ export default function App() {
         </div>
 
         <div style={{ fontSize: 9, color: '#64748b', textAlign: 'center' }}>
-          Оригинальные стикмены со своими силуэтами, пассивками, артефактами и бэкапом сейва
+          36 героев • Редкие / Эпики / Легенды / Мифики • 3 вида осколков • Иконки и тактика АВТО
         </div>
       </div>
     );
   }
 
   if (screen === 'ROSTER') {
+    const visibleRoster =
+      rarityFilter === 'ALL'
+        ? roster
+        : roster.filter((h) => {
+            const s = getHeroFullStats(h, artifacts);
+            return s.tpl.rarity === rarityFilter;
+          });
+
     return (
       <div
         style={{
@@ -1157,8 +1270,8 @@ export default function App() {
           overflow: 'hidden'
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 5 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button
               onClick={() => setScreen('MENU')}
               style={{
@@ -1166,47 +1279,102 @@ export default function App() {
                 color: '#fbbf24',
                 border: '1px solid #334155',
                 borderRadius: 7,
-                padding: '4px 10px',
+                padding: '4px 9px',
                 fontWeight: 900,
                 fontSize: 11
               }}
             >
               ← Меню
             </button>
-            <span style={{ fontWeight: 900, fontSize: 13 }}>
-              ГЕРОИ И ПРИЗЫВ (Пачка: {teamIds.length}/4)
+            <span style={{ fontWeight: 900, fontSize: 12 }}>
+              ГЕРОИ ({roster.length}) • Пачка {teamIds.length}/4
             </span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontSize: 11, fontWeight: 800 }}>🪙 {silver.toLocaleString('ru-RU')}</span>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+            {(['ANCIENT', 'VOID', 'MYTHIC'] as ShardType[]).map((sh) => {
+              const active = selectedShard === sh;
+              return (
+                <button
+                  key={sh}
+                  onClick={() => setSelectedShard(sh)}
+                  style={{
+                    background: active ? SHARD_INFO[sh].color : '#0f172a',
+                    color: active ? '#090d16' : SHARD_INFO[sh].color,
+                    border: `1px solid ${SHARD_INFO[sh].color}`,
+                    borderRadius: 6,
+                    padding: '3px 7px',
+                    fontSize: 9,
+                    fontWeight: 900
+                  }}
+                >
+                  {SHARD_INFO[sh].label} ({getShardCount(sh)})
+                </button>
+              );
+            })}
             <button
               onClick={summonHero}
               style={{
-                background: '#38bdf8',
+                background: '#fbbf24',
                 color: '#090d16',
                 border: 'none',
-                borderRadius: 8,
-                padding: '5px 10px',
+                borderRadius: 7,
+                padding: '4px 9px',
                 fontWeight: 900,
-                fontSize: 11
+                fontSize: 10
               }}
             >
-              Призвать (💎 1) • Есть: {shards}
+              Призвать (1)
             </button>
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 6,
+            marginBottom: 5,
+            fontSize: 9,
+            color: '#94a3b8'
+          }}
+        >
+          <span>
+            {SHARD_INFO[selectedShard].desc} • Гарант Мифика: {mythicPity}/5
+          </span>
+          <div style={{ display: 'flex', gap: 4 }}>
+            {(['ALL', 'RARE', 'EPIC', 'LEGENDARY', 'MYTHIC'] as const).map((rf) => (
+              <button
+                key={rf}
+                onClick={() => setRarityFilter(rf)}
+                style={{
+                  background: rarityFilter === rf ? '#334155' : '#0f172a',
+                  color: rf === 'ALL' ? '#f8fafc' : RARITY_LABELS[rf].color,
+                  border: '1px solid #334155',
+                  borderRadius: 5,
+                  padding: '2px 6px',
+                  fontSize: 9,
+                  fontWeight: 800
+                }}
+              >
+                {rf === 'ALL' ? 'Все' : RARITY_LABELS[rf].label}
+              </button>
+            ))}
           </div>
         </div>
 
         {summonBanner && (
           <div
             style={{
-              background: 'rgba(56, 189, 248, 0.14)',
-              border: '1px solid #38bdf8',
+              background: 'rgba(251, 191, 36, 0.14)',
+              border: '1px solid #fbbf24',
               borderRadius: 8,
               padding: '4px 10px',
-              fontSize: 11,
+              fontSize: 10,
               fontWeight: 700,
-              color: '#7dd3fc',
-              marginBottom: 6
+              color: '#fde047',
+              marginBottom: 5
             }}
           >
             {summonBanner}
@@ -1223,16 +1391,19 @@ export default function App() {
             gap: 7
           }}
         >
-          {roster.map((h) => {
+          {visibleRoster.map((h) => {
             const stats = getHeroFullStats(h, artifacts);
+            const rarityInfo = RARITY_LABELS[stats.tpl.rarity];
+            const prio: AutoPriority = h.autoPriority || 'SMART';
             const inTeam = teamIds.includes(h.instanceId);
             const upCost = 350 + (h.level - 1) * 200;
+
             return (
               <div
                 key={h.instanceId}
                 style={{
                   background: 'rgba(15, 23, 42, 0.92)',
-                  border: inTeam ? '1px solid #fbbf24' : '1px solid #1e293b',
+                  border: inTeam ? `1px solid ${rarityInfo.color}` : '1px solid #1e293b',
                   borderRadius: 10,
                   padding: '7px 9px',
                   display: 'flex',
@@ -1240,27 +1411,41 @@ export default function App() {
                   justifyContent: 'space-between'
                 }}
               >
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontWeight: 900, fontSize: 12, color: stats.tpl.color }}>
-                      {stats.tpl.name}{' '}
-                      <span style={{ color: '#e2e8f0', fontSize: 10 }}>Ур.{h.level}</span>
-                    </span>
-                    <span style={{ fontSize: 9, color: '#94a3b8' }}>{stats.tpl.role}</span>
-                  </div>
-                  <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 2 }}>
-                    HP {stats.maxHp} • ATK {stats.atk} • DEF {stats.def} • SPD {stats.spd} • ACC {stats.acc}
-                  </div>
-                  <div style={{ fontSize: 8, color: '#fbbf24', marginTop: 2 }}>
-                    Пассивка ({stats.tpl.passiveName}): {stats.tpl.passiveHint}
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <Stickman miniModel={stats.tpl.model} miniColor={rarityInfo.color} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+                      <span style={{ fontWeight: 900, fontSize: 12, color: rarityInfo.color }}>
+                        {stats.tpl.name}{' '}
+                        <span style={{ color: '#e2e8f0', fontSize: 10 }}>Ур.{h.level}</span>
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 8,
+                          fontWeight: 900,
+                          color: rarityInfo.color,
+                          border: `1px solid ${rarityInfo.color}66`,
+                          borderRadius: 4,
+                          padding: '0 4px'
+                        }}
+                      >
+                        {rarityInfo.label} {'★'.repeat(rarityInfo.stars)}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 9, color: '#94a3b8' }}>{stats.tpl.role}</div>
+                    <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 1 }}>
+                      HP {stats.maxHp} • ATK {stats.atk} • DEF {stats.def} • SPD {stats.spd} • ACC {stats.acc}
+                    </div>
+                    <div style={{ fontSize: 8, color: '#fbbf24', marginTop: 1 }}>
+                      Пасс ({stats.tpl.passiveName}): {stats.tpl.passiveHint}
+                    </div>
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                <div style={{ display: 'flex', gap: 5, marginTop: 6 }}>
                   <button
                     onClick={() => toggleHeroInTeam(h.instanceId)}
                     style={{
-                      flex: 1,
                       background: inTeam ? '#fbbf24' : '#1e293b',
                       color: inTeam ? '#090d16' : '#f8fafc',
                       border: '1px solid #334155',
@@ -1271,6 +1456,24 @@ export default function App() {
                     }}
                   >
                     {inTeam ? 'В пачке ✓' : 'В пачку'}
+                  </button>
+                  <button
+                    onClick={() => cycleAutoPriority(h.instanceId)}
+                    style={{
+                      flex: 1,
+                      background: '#0f172a',
+                      color: '#38bdf8',
+                      border: '1px solid #334155',
+                      borderRadius: 7,
+                      padding: '4px 6px',
+                      fontSize: 9,
+                      fontWeight: 800,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    АВТО: {AUTO_PRIORITY_LABELS[prio]}
                   </button>
                   <button
                     disabled={silver < upCost || h.level >= 15}
@@ -1352,7 +1555,7 @@ export default function App() {
           </button>
           <span style={{ color: '#38bdf8', fontWeight: 900, fontSize: 11, whiteSpace: 'nowrap' }}>
             {mode === 'CLAN_BOSS'
-              ? `УРОН: ${totalBossDamage.toLocaleString('ru-RU')}`
+              ? `УРОН: ${totalBossDamage.toLocaleString('ru-RU')} (Яр.${Math.floor(bossTurnsCount / 3)})`
               : mode === 'DUNGEON'
               ? `ДАНЖ ${dungeonFloor}`
               : `ЭТАП ${stage}`}
