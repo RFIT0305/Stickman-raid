@@ -1,14 +1,16 @@
 import React from 'react';
-import { BattleUnit, CharacterModel, EffectType } from './battleData';
+import { BattleUnit, CharacterModel, EffectType, Rarity } from './battleData';
 
 interface Props {
   unit?: BattleUnit;
   miniModel?: CharacterModel;
   miniColor?: string;
+  miniRarity?: Rarity;
   isActive?: boolean;
   isTargeted?: boolean;
   isAttacking?: boolean;
   isHit?: boolean;
+  slashActive?: boolean;
   onSelect?: (uid: string) => void;
 }
 
@@ -25,27 +27,35 @@ export const Stickman: React.FC<Props> = ({
   unit,
   miniModel,
   miniColor,
+  miniRarity,
   isActive = false,
   isTargeted = false,
   isAttacking = false,
   isHit = false,
+  slashActive = false,
   onSelect
 }) => {
   if (miniModel) {
     const color = miniColor || '#fbbf24';
+    const isMythicMini = miniRarity === 'MYTHIC';
     return (
       <div
         style={{
+          position: 'relative',
           width: 44,
           height: 44,
           borderRadius: 10,
-          background: 'radial-gradient(circle at 50% 35%, rgba(30,41,59,0.92), #090d16)',
+          background: isMythicMini
+            ? 'radial-gradient(circle at 50% 35%, rgba(244,63,94,0.25), #090d16)'
+            : 'radial-gradient(circle at 50% 35%, rgba(30,41,59,0.92), #090d16)',
           border: `1.5px solid ${color}`,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           flexShrink: 0,
-          boxShadow: `0 0 10px ${color}33`
+          boxShadow: isMythicMini
+            ? '0 0 14px rgba(244,63,94,0.55)'
+            : `0 0 10px ${color}33`
         }}
       >
         <svg viewBox="0 0 110 120" style={{ width: 35, height: 37, overflow: 'visible' }}>
@@ -163,6 +173,9 @@ export const Stickman: React.FC<Props> = ({
   if (!unit) return null;
 
   const isEnemy = unit.team === 'ENEMY';
+  const hasDefDown = unit.effects.some((e) => e.type === 'DEF_DOWN');
+  const hasStun = unit.effects.some((e) => e.type === 'STUN');
+  const hasShield = unit.shieldHp > 0 || unit.effects.some((e) => e.type === 'SHIELD');
 
   if (unit.isDead) {
     return (
@@ -358,7 +371,7 @@ export const Stickman: React.FC<Props> = ({
           height: 64,
           overflow: 'visible',
           transform: isEnemy ? 'scaleX(-1)' : 'none',
-          filter: isHit ? 'brightness(1.8)' : 'none'
+          filter: isHit ? 'brightness(1.8)' : hasDefDown ? 'drop-shadow(0 0 5px rgba(239,68,68,0.85))' : 'none'
         }}
       >
         <ellipse
@@ -370,8 +383,44 @@ export const Stickman: React.FC<Props> = ({
           stroke={unit.color}
           strokeWidth="1.2"
           strokeDasharray="4 4"
-          opacity="0.3"
+          opacity="0.32"
         />
+
+        {hasShield && (
+          <ellipse
+            cx="52"
+            cy="64"
+            rx="37"
+            ry="44"
+            fill="rgba(251, 146, 60, 0.12)"
+            stroke="#fb923c"
+            strokeWidth="2"
+          />
+        )}
+
+        {hasStun && (
+          <text
+            x="52"
+            y="10"
+            textAnchor="middle"
+            fill="#facc15"
+            fontSize="11"
+            fontWeight="900"
+          >
+            ✦✦
+          </text>
+        )}
+
+        {slashActive && (
+          <path
+            d="M22 24 Q74 42 92 94"
+            fill="none"
+            stroke="#fde047"
+            strokeWidth="4.5"
+            strokeLinecap="round"
+            opacity="0.92"
+          />
+        )}
 
         {unit.model === 'VALKYR' && (
           <polygon points="48,42 20,54 32,78 50,66" fill={unit.color} opacity="0.28" />
@@ -526,11 +575,12 @@ export const Stickman: React.FC<Props> = ({
 
       <div
         style={{
-          width: 46,
-          height: 4,
+          width: 48,
+          height: 5,
           borderRadius: '50%',
-          background: isActive ? 'rgba(251, 191, 36, 0.75)' : 'rgba(0,0,0,0.65)',
-          boxShadow: isActive ? '0 0 8px #fbbf24' : 'none'
+          background: isActive ? 'rgba(251, 191, 36, 0.8)' : `${unit.color}44`,
+          border: `1px solid ${unit.color}66`,
+          boxShadow: isActive ? '0 0 8px #fbbf24' : `0 0 6px ${unit.color}55`
         }}
       />
     </div>
