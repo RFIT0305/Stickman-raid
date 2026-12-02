@@ -249,6 +249,8 @@ export default function App() {
   const busyRef = useRef(false);
   const totalBossDamageRef = useRef(0);
   totalBossDamageRef.current = totalBossDamage;
+  const bossTurnsRef = useRef(0);
+  bossTurnsRef.current = bossTurnsCount;
   const combatStatsRef = useRef(combatStats);
   combatStatsRef.current = combatStats;
 
@@ -785,7 +787,9 @@ export default function App() {
     setInspectedSkillDesc('');
     if (!carryTeam) {
       setTotalBossDamage(0);
+      totalBossDamageRef.current = 0;
       setBossTurnsCount(0);
+      bossTurnsRef.current = 0;
       setCombatStats({});
     }
 
@@ -830,7 +834,13 @@ export default function App() {
     );
   };
 
-  const claimMissionReward = (missionId: string, curVal: number, targetVal: number, rewardFn: () => void, label: string) => {
+  const claimMissionReward = (
+    missionId: string,
+    curVal: number,
+    targetVal: number,
+    rewardFn: () => void,
+    label: string
+  ) => {
     if (claimedMissionIds.includes(missionId) || curVal < targetVal) return;
     setClaimedMissionIds((prev) => [...prev, missionId]);
     rewardFn();
@@ -844,6 +854,8 @@ export default function App() {
 
   const finishBattleWithResult = (side: 'PLAYER' | 'ENEMY') => {
     if (mode === 'CAMPAIGN' && side === 'PLAYER' && campaignWave === 1) {
+      if (busyRef.current) return;
+      busyRef.current = true;
       setLog(`Волна 1/2 зачищена! Переход на Волну 2/2 этапа ${stage}...`);
       setTimeout(() => {
         startBattle('CAMPAIGN', stage, 2, unitsRef.current);
@@ -863,7 +875,9 @@ export default function App() {
         setSilver((s) => s + 550);
         setGems((g) => g + 20);
         setForgeDust((d) => d + 20);
-        setRewardText(`Победа на Арене! Рейтинг ${nextRating} (+28) • +550 серебра • +20 💎 • +20 пыли`);
+        setRewardText(
+          `Победа на Арене! Рейтинг ${nextRating} (+28) • +550 серебра • +20 💎 • +20 пыли`
+        );
       } else {
         const nextRating = Math.max(800, arenaRating - 12);
         setArenaRating(nextRating);
@@ -955,6 +969,7 @@ export default function App() {
     if (screen !== 'BATTLE' || activeUid || winner || busyRef.current || units.length === 0) return;
 
     const timer = setInterval(() => {
+      if (busyRef.current) return;
       setUnits((prev) => {
         const alive = prev.filter((u) => !u.isDead);
         if (!alive.some((u) => u.team === 'PLAYER')) {
@@ -983,7 +998,7 @@ export default function App() {
     }, Math.max(16, 42 / speedMult));
 
     return () => clearInterval(timer);
-  }, [screen, activeUid, winner, speedMult, units.length]);
+  }, [screen, activeUid, winner, speedMult, units.length, campaignWave]);
 
   const beginTurn = (uid: string) => {
     if (busyRef.current) return;
@@ -1000,21 +1015,21 @@ export default function App() {
         const nextVuln = u.vulnerableTurns && u.vulnerableTurns > 0 ? u.vulnerableTurns - 1 : 0;
 
         if (mode === 'CLAN_BOSS' && u.team === 'ENEMY') {
-          setBossTurnsCount((c) => {
-            const nextCount = c + 1;
-            if (nextCount % 3 === 0) {
-              addPop(u.uid, 'ЯРОСТЬ КБ!', '#f43f5e');
-            }
-            return nextCount;
-          });
-          nextAtk = Math.round(230 * (1 + Math.floor(bossTurnsCount / 3) * 0.12));
+          const nextCount = bossTurnsRef.current + 1;
+          bossTurnsRef.current = nextCount;
+          setBossTurnsCount(nextCount);
+          if (nextCount % 3 === 0) {
+            addPop(u.uid, 'ЯРОСТЬ КБ!', '#f43f5e');
+          }
+          nextAtk = Math.round(230 * (1 + Math.floor(nextCount / 3) * 0.12));
         }
 
         const poisons = u.effects.filter((e) => e.type === 'POISON').length;
         if (poisons > 0) {
           const hasDefDown = u.effects.some((e) => e.type === 'DEF_DOWN');
           const vexBonus = hasDefDown ? 1.2 : 1;
-          const poisBonus = 1 + (u.poisonPower || 0) / 100 + (twMod === 'POISON_BOOST' ? 0.35 : 0);
+          const poisBonus =
+            1 + (u.poisonPower || 0) / 100 + (twMod === 'POISON_BOOST' ? 0.35 : 0);
           const dmg = Math.round(u.maxHp * 0.05 * poisons * vexBonus * poisBonus);
           hp = Math.max(0, hp - dmg);
           if (u.team === 'ENEMY') {
@@ -1382,7 +1397,14 @@ export default function App() {
             fontSize: 10
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: 8
+            }}
+          >
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <Stickman
                 miniModel={inspectedHeroFull.tpl.model}
@@ -1428,25 +1450,54 @@ export default function App() {
               gap: 4
             }}
           >
-            <div>HP: <b>{inspectedHeroFull.maxHp}</b></div>
-            <div>ATK: <b>{inspectedHeroFull.atk}</b></div>
-            <div>DEF: <b>{inspectedHeroFull.def}</b></div>
-            <div>SPD: <b>{inspectedHeroFull.spd}</b></div>
-            <div>Крит: <b>{inspectedHeroFull.critRate}% / {inspectedHeroFull.critDmg}%</b></div>
-            <div>Метк / Сопр: <b>{inspectedHeroFull.acc} / {inspectedHeroFull.res}</b></div>
-            <div>Пробой: <b>{inspectedHeroFull.armorPen}%</b></div>
-            <div>Яды: <b>+{inspectedHeroFull.poisonPower}%</b></div>
-            <div>Боссы: <b>+{inspectedHeroFull.bossBonus}%</b></div>
+            <div>
+              HP: <b>{inspectedHeroFull.maxHp}</b>
+            </div>
+            <div>
+              ATK: <b>{inspectedHeroFull.atk}</b>
+            </div>
+            <div>
+              DEF: <b>{inspectedHeroFull.def}</b>
+            </div>
+            <div>
+              SPD: <b>{inspectedHeroFull.spd}</b>
+            </div>
+            <div>
+              Крит:{' '}
+              <b>
+                {inspectedHeroFull.critRate}% / {inspectedHeroFull.critDmg}%
+              </b>
+            </div>
+            <div>
+              Метк / Сопр:{' '}
+              <b>
+                {inspectedHeroFull.acc} / {inspectedHeroFull.res}
+              </b>
+            </div>
+            <div>
+              Пробой: <b>{inspectedHeroFull.armorPen}%</b>
+            </div>
+            <div>
+              Яды: <b>+{inspectedHeroFull.poisonPower}%</b>
+            </div>
+            <div>
+              Боссы: <b>+{inspectedHeroFull.bossBonus}%</b>
+            </div>
           </div>
 
-          <div style={{ fontWeight: 900, color: '#fbbf24', marginBottom: 4 }}>Навыки и пассивка</div>
+          <div style={{ fontWeight: 900, color: '#fbbf24', marginBottom: 4 }}>
+            Навыки и пассивка
+          </div>
           <div style={{ background: '#090d16', borderRadius: 8, padding: 7, marginBottom: 8 }}>
             <div style={{ color: '#fde047', fontWeight: 800 }}>
               Пасс ({inspectedHeroFull.tpl.passiveName}): {inspectedHeroFull.tpl.passiveHint}
             </div>
             {inspectedHeroFull.tpl.skills.map((sItem, i) => (
               <div key={sItem.id} style={{ marginTop: 3, color: '#cbd5e1' }}>
-                <b>A{i + 1} «{sItem.name}»</b> ({sItem.effectHint}) — {sItem.description}
+                <b>
+                  A{i + 1} «{sItem.name}»
+                </b>{' '}
+                ({sItem.effectHint}) — {sItem.description}
               </div>
             ))}
           </div>
@@ -1554,7 +1605,9 @@ export default function App() {
           <div style={{ display: 'flex', gap: 6, fontSize: 10, fontWeight: 800 }}>
             <span>🪙 {silver.toLocaleString('ru-RU')}</span>
             <span style={{ color: '#38bdf8' }}>💎 {gems}</span>
-            <span style={{ color: '#4ade80' }}>⚡ {energy}/{MAX_ENERGY}</span>
+            <span style={{ color: '#4ade80' }}>
+              ⚡ {energy}/{MAX_ENERGY}
+            </span>
             <span style={{ color: '#c084fc' }}>📘 {skillBooksPool}</span>
             <span style={{ color: '#fde047' }}>✨ {forgeDust}</span>
           </div>
@@ -1577,7 +1630,14 @@ export default function App() {
         )}
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
-          <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: 9 }}>
+          <div
+            style={{
+              background: '#0f172a',
+              border: '1px solid #334155',
+              borderRadius: 10,
+              padding: 9
+            }}
+          >
             <div style={{ fontWeight: 900, fontSize: 11, color: '#4ade80' }}>Энергия и ключи</div>
             <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 3 }}>
               Быстрая заправка для походов в Кампанию, Боссов, Башню и на Кланового Босса.
@@ -1626,7 +1686,14 @@ export default function App() {
             </div>
           </div>
 
-          <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: 9 }}>
+          <div
+            style={{
+              background: '#0f172a',
+              border: '1px solid #334155',
+              borderRadius: 10,
+              padding: 9
+            }}
+          >
             <div style={{ fontWeight: 900, fontSize: 11, color: '#38bdf8' }}>Осколки призыва</div>
             <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 3 }}>
               Пополняй пул осколков под нужную редкость героев.
@@ -1695,8 +1762,17 @@ export default function App() {
             </div>
           </div>
 
-          <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: 9 }}>
-            <div style={{ fontWeight: 900, fontSize: 11, color: '#fbbf24' }}>Книги, пыль и серебро</div>
+          <div
+            style={{
+              background: '#0f172a',
+              border: '1px solid #334155',
+              borderRadius: 10,
+              padding: 9
+            }}
+          >
+            <div style={{ fontWeight: 900, fontSize: 11, color: '#fbbf24' }}>
+              Книги, пыль и серебро
+            </div>
             <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 3 }}>
               Усиление навыков, перековка статов артефактов и серебро на прокачку.
             </div>
@@ -1765,7 +1841,14 @@ export default function App() {
           </div>
         </div>
 
-        <div style={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 10, padding: 9 }}>
+        <div
+          style={{
+            background: '#0f172a',
+            border: '1px solid #334155',
+            borderRadius: 10,
+            padding: 9
+          }}
+        >
           <div style={{ fontWeight: 900, fontSize: 11, color: '#38bdf8', marginBottom: 6 }}>
             Задачи и контракты прогресса
           </div>
@@ -1995,7 +2078,14 @@ export default function App() {
         }}
       >
         {renderInspectModal()}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: 5
+          }}
+        >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button
               onClick={() => setScreen('MENU')}
@@ -2075,7 +2165,9 @@ export default function App() {
               </button>
             )}
             <div style={{ fontSize: 10, fontWeight: 800, color: '#fde047' }}>✨ {forgeDust}</div>
-            <div style={{ fontSize: 11, fontWeight: 800 }}>🪙 {silver.toLocaleString('ru-RU')}</div>
+            <div style={{ fontSize: 11, fontWeight: 800 }}>
+              🪙 {silver.toLocaleString('ru-RU')}
+            </div>
           </div>
         </div>
 
@@ -2097,7 +2189,14 @@ export default function App() {
           <select
             value={forgeSetId}
             onChange={(e) => setForgeSetId(e.target.value as GearSetId)}
-            style={{ background: '#090d16', color: '#f8fafc', border: '1px solid #334155', borderRadius: 5, padding: '2px 5px', fontSize: 9 }}
+            style={{
+              background: '#090d16',
+              color: '#f8fafc',
+              border: '1px solid #334155',
+              borderRadius: 5,
+              padding: '2px 5px',
+              fontSize: 9
+            }}
           >
             {GEAR_SETS.map((gs) => (
               <option key={gs.id} value={gs.id}>
@@ -2108,7 +2207,14 @@ export default function App() {
           <select
             value={forgeSlot}
             onChange={(e) => setForgeSlot(e.target.value as GearSlot)}
-            style={{ background: '#090d16', color: '#38bdf8', border: '1px solid #334155', borderRadius: 5, padding: '2px 5px', fontSize: 9 }}
+            style={{
+              background: '#090d16',
+              color: '#38bdf8',
+              border: '1px solid #334155',
+              borderRadius: 5,
+              padding: '2px 5px',
+              fontSize: 9
+            }}
           >
             {ALL_GEAR_SLOTS.map((sl) => (
               <option key={sl} value={sl}>
@@ -2119,7 +2225,14 @@ export default function App() {
           <select
             value={forgeRarity}
             onChange={(e) => setForgeRarity(e.target.value as ItemRarity)}
-            style={{ background: '#090d16', color: ITEM_RARITY_INFO[forgeRarity].color, border: '1px solid #334155', borderRadius: 5, padding: '2px 5px', fontSize: 9 }}
+            style={{
+              background: '#090d16',
+              color: ITEM_RARITY_INFO[forgeRarity].color,
+              border: '1px solid #334155',
+              borderRadius: 5,
+              padding: '2px 5px',
+              fontSize: 9
+            }}
           >
             {(['RARE', 'EPIC', 'LEGENDARY', 'MYTHIC'] as ItemRarity[]).map((ir) => (
               <option key={ir} value={ir}>
@@ -2184,21 +2297,59 @@ export default function App() {
             gap: 5
           }}
         >
-          <span>HP: <b>{heroFull.maxHp}</b></span>
-          <span>ATK: <b>{heroFull.atk}</b></span>
-          <span>DEF: <b>{heroFull.def}</b></span>
-          <span>SPD: <b>{heroFull.spd}</b></span>
-          <span>КРИТ: <b>{heroFull.critRate}% / {heroFull.critDmg}%</b></span>
-          <span>МЕТК/СОПР: <b>{heroFull.acc} / {heroFull.res}</b></span>
-          <span style={{ color: '#fbbf24' }}>Пробой: <b>{heroFull.armorPen}%</b></span>
-          <span style={{ color: '#84cc16' }}>Яды: <b>+{heroFull.poisonPower}%</b></span>
-          <span style={{ color: '#f43f5e' }}>Боссы: <b>+{heroFull.bossBonus}%</b></span>
-          <span style={{ color: '#38bdf8' }}>Контр: <b>+{heroFull.controlAcc}</b></span>
-          <span style={{ color: '#c084fc' }}>Урон-: <b>{heroFull.dmgReduction}%</b></span>
-          <span style={{ color: '#4ade80' }}>Хил+: <b>+{heroFull.healBonus}%</b></span>
+          <span>
+            HP: <b>{heroFull.maxHp}</b>
+          </span>
+          <span>
+            ATK: <b>{heroFull.atk}</b>
+          </span>
+          <span>
+            DEF: <b>{heroFull.def}</b>
+          </span>
+          <span>
+            SPD: <b>{heroFull.spd}</b>
+          </span>
+          <span>
+            КРИТ:{' '}
+            <b>
+              {heroFull.critRate}% / {heroFull.critDmg}%
+            </b>
+          </span>
+          <span>
+            МЕТК/СОПР:{' '}
+            <b>
+              {heroFull.acc} / {heroFull.res}
+            </b>
+          </span>
+          <span style={{ color: '#fbbf24' }}>
+            Пробой: <b>{heroFull.armorPen}%</b>
+          </span>
+          <span style={{ color: '#84cc16' }}>
+            Яды: <b>+{heroFull.poisonPower}%</b>
+          </span>
+          <span style={{ color: '#f43f5e' }}>
+            Боссы: <b>+{heroFull.bossBonus}%</b>
+          </span>
+          <span style={{ color: '#38bdf8' }}>
+            Контр: <b>+{heroFull.controlAcc}</b>
+          </span>
+          <span style={{ color: '#c084fc' }}>
+            Урон-: <b>{heroFull.dmgReduction}%</b>
+          </span>
+          <span style={{ color: '#4ade80' }}>
+            Хил+: <b>+{heroFull.healBonus}%</b>
+          </span>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 4, flexWrap: 'wrap', marginBottom: 5 }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            gap: 4,
+            flexWrap: 'wrap',
+            marginBottom: 5
+          }}
+        >
           <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
             <button
               onClick={() => setGearSlotFilter('ALL')}
@@ -2286,17 +2437,27 @@ export default function App() {
                 }}
               >
                 <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, fontWeight: 900 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      fontSize: 10,
+                      fontWeight: 900
+                    }}
+                  >
                     <span style={{ color: rInfo.color }}>
                       {art.name} {'★'.repeat(rInfo.stars)}
                     </span>
-                    <span style={{ color: '#fbbf24' }}>+{art.level}/{MAX_GEAR_LEVEL}</span>
+                    <span style={{ color: '#fbbf24' }}>
+                      +{art.level}/{MAX_GEAR_LEVEL}
+                    </span>
                   </div>
                   <div style={{ fontSize: 8, color: '#38bdf8', marginTop: 1 }}>
                     {setDef.bonusLabel} ({setDef.piecesNeeded} шт.) • {GEAR_SLOT_LABELS[art.slot]}
                   </div>
                   <div style={{ fontSize: 8, color: '#cbd5e1', marginTop: 2 }}>
-                    HP +{b.hp} • ATK +{b.atk} • DEF +{b.def} • SPD +{b.spd} • CDMG +{b.critDmg}% • ACC +{b.acc}
+                    HP +{b.hp} • ATK +{b.atk} • DEF +{b.def} • SPD +{b.spd} • CDMG +{b.critDmg}% •
+                    ACC +{b.acc}
                   </div>
                   {art.subStats && art.subStats.length > 0 && (
                     <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 3 }}>
@@ -2396,7 +2557,14 @@ export default function App() {
         }}
       >
         {renderInspectModal()}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 6
+          }}
+        >
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 15, fontWeight: 900, color: '#fbbf24', letterSpacing: 1 }}>
@@ -2480,13 +2648,22 @@ export default function App() {
               Пачка {activePresetIdx + 1} ({activeTeamNames.length}/4): {activeTeamNames.join(', ')}
               {(totalMissingSlots > 0 || totalIncompleteSets > 0) && (
                 <span style={{ color: '#fbbf24' }}>
-                  {' '}• Пустых слотов: {totalMissingSlots}, неполных сетов: {totalIncompleteSets}
+                  {' '}
+                  • Пустых слотов: {totalMissingSlots}, неполных сетов: {totalIncompleteSets}
                 </span>
               )}
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: 4, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <div
+            style={{
+              display: 'flex',
+              gap: 4,
+              flexShrink: 0,
+              flexWrap: 'wrap',
+              justifyContent: 'flex-end'
+            }}
+          >
             <button
               onClick={() => setScreen('ROSTER')}
               style={{
@@ -2562,8 +2739,12 @@ export default function App() {
         >
           <span>🪙 {silver.toLocaleString('ru-RU')}</span>
           <span style={{ color: '#38bdf8' }}>💎 {gems}</span>
-          <span style={{ color: '#4ade80' }}>⚡ {energy}/{MAX_ENERGY}</span>
-          <span style={{ color: '#f43f5e' }}>🗝 {cbKeys}/{MAX_CB_KEYS}</span>
+          <span style={{ color: '#4ade80' }}>
+            ⚡ {energy}/{MAX_ENERGY}
+          </span>
+          <span style={{ color: '#f43f5e' }}>
+            🗝 {cbKeys}/{MAX_CB_KEYS}
+          </span>
           <span style={{ color: '#c084fc' }}>📘 {skillBooksPool}</span>
           <span style={{ color: '#fde047' }}>✨ {forgeDust}</span>
           <span style={{ color: '#38bdf8' }}>🔹 {ancientShards}</span>
@@ -2591,7 +2772,14 @@ export default function App() {
           </div>
         )}
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 7, margin: '6px 0' }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(5, 1fr)',
+            gap: 7,
+            margin: '6px 0'
+          }}
+        >
           <div
             style={{
               background: 'rgba(15, 23, 42, 0.92)',
@@ -2624,7 +2812,9 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 4 }}>Этап {stage}/10 • 12 ⚡</div>
+              <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 4 }}>
+                Этап {stage}/10 • 12 ⚡
+              </div>
             </div>
             <button
               onClick={() => startBattle('CAMPAIGN', stage, 1)}
@@ -2809,7 +2999,8 @@ export default function App() {
         </div>
 
         <div style={{ fontSize: 9, color: '#64748b', textAlign: 'center' }}>
-          50 улучшений: 6 валют и ресурсов • Арена • Миссии и магазин • Книги навыков • Перековка за пыль • 300 героев
+          50 улучшений: 6 валют и ресурсов • Арена • Миссии и магазин • Книги навыков • Перековка за
+          пыль • 300 героев
         </div>
       </div>
     );
@@ -2841,7 +3032,15 @@ export default function App() {
         }}
       >
         {renderInspectModal()}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 5 }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 6,
+            marginBottom: 5
+          }}
+        >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button
               onClick={() => setScreen('MENU')}
@@ -2858,7 +3057,8 @@ export default function App() {
               ← Меню
             </button>
             <span style={{ fontWeight: 900, fontSize: 12 }}>
-              РОСТЕР ({roster.length} открыто / 300) • Пачка {activePresetIdx + 1}: {teamIds.length}/4 • 📘 {skillBooksPool}
+              РОСТЕР ({roster.length} открыто / 300) • Пачка {activePresetIdx + 1}: {teamIds.length}
+              /4 • 📘 {skillBooksPool}
             </span>
           </div>
 
@@ -2990,7 +3190,14 @@ export default function App() {
                     visualSeed={stats.tpl.visualSeed}
                   />
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 4
+                      }}
+                    >
                       <span style={{ fontWeight: 900, fontSize: 12, color: rarityInfo.color }}>
                         {stats.tpl.name}{' '}
                         <span style={{ color: '#e2e8f0', fontSize: 10 }}>
@@ -3014,10 +3221,12 @@ export default function App() {
                       {stats.tpl.role} • Слот {stats.equipped.length}/7 • Книги +{h.skillBooks || 0}/8
                     </div>
                     <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 1 }}>
-                      HP {stats.maxHp} • ATK {stats.atk} • DEF {stats.def} • SPD {stats.spd} • Пробой {stats.armorPen}%
+                      HP {stats.maxHp} • ATK {stats.atk} • DEF {stats.def} • SPD {stats.spd} •
+                      Пробой {stats.armorPen}%
                     </div>
                     <div style={{ fontSize: 8, color: '#fbbf24', marginTop: 1 }}>
-                      Пасс ({stats.tpl.passiveName}): {stats.tpl.passiveHint} • Контра {stats.tpl.counterChance}%
+                      Пасс ({stats.tpl.passiveName}): {stats.tpl.passiveHint} • Контра{' '}
+                      {stats.tpl.counterChance}%
                     </div>
                   </div>
                 </div>
@@ -3216,7 +3425,9 @@ export default function App() {
           </button>
           <span style={{ color: '#38bdf8', fontWeight: 900, fontSize: 11, whiteSpace: 'nowrap' }}>
             {mode === 'CLAN_BOSS'
-              ? `УРОН: ${totalBossDamage.toLocaleString('ru-RU')} (Яр.${Math.floor(bossTurnsCount / 3)})`
+              ? `УРОН: ${totalBossDamage.toLocaleString('ru-RU')} (Яр.${Math.floor(
+                  bossTurnsCount / 3
+                )})`
               : mode === 'ARENA'
               ? `АРЕНА (${arenaRating})`
               : mode === 'BOSS_SELECT'
@@ -3470,7 +3681,15 @@ export default function App() {
             {rewardText && (
               <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 4 }}>{rewardText}</div>
             )}
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center', marginTop: 6 }}>
+            <div
+              style={{
+                display: 'flex',
+                gap: 6,
+                flexWrap: 'wrap',
+                justifyContent: 'center',
+                marginTop: 6
+              }}
+            >
               {Object.values(combatStatsRef.current)
                 .filter((cs) => cs.damage > 0 || cs.healing > 0)
                 .map((cs) => (
@@ -3485,11 +3704,20 @@ export default function App() {
                       color: '#e2e8f0'
                     }}
                   >
-                    {cs.name.split(' ')[0]}: ⚔ {cs.damage.toLocaleString('ru-RU')} • 💚 {cs.healing.toLocaleString('ru-RU')}
+                    {cs.name.split(' ')[0]}: ⚔ {cs.damage.toLocaleString('ru-RU')} • 💚{' '}
+                    {cs.healing.toLocaleString('ru-RU')}
                   </span>
                 ))}
             </div>
-            <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <div
+              style={{
+                display: 'flex',
+                gap: 8,
+                marginTop: 12,
+                flexWrap: 'wrap',
+                justifyContent: 'center'
+              }}
+            >
               <button
                 onClick={() =>
                   startBattle(
@@ -3652,8 +3880,16 @@ export default function App() {
                       justifyContent: 'center'
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: 9, fontWeight: 900, color: '#fbbf24' }}>A{idx + 1}</span>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center'
+                      }}
+                    >
+                      <span style={{ fontSize: 9, fontWeight: 900, color: '#fbbf24' }}>
+                        A{idx + 1}
+                      </span>
                       <span
                         style={{
                           fontSize: 8,
@@ -3705,7 +3941,15 @@ export default function App() {
             </div>
           </>
         ) : (
-          <div style={{ width: '100%', textAlign: 'center', fontSize: 11, color: '#64748b', fontWeight: 700 }}>
+          <div
+            style={{
+              width: '100%',
+              textAlign: 'center',
+              fontSize: 11,
+              color: '#64748b',
+              fontWeight: 700
+            }}
+          >
             {isAuto ? 'Идёт АВТО-БОЙ...' : 'Накопление шкалы хода...'}
           </div>
         )}
