@@ -10,7 +10,7 @@ export type CharacterModel =
   | 'BASTION';
 
 export type EffectType = 'DEF_DOWN' | 'ATK_UP' | 'POISON' | 'STUN' | 'SPD_UP' | 'SHIELD';
-export type BattleMode = 'CAMPAIGN' | 'BOSS_SELECT' | 'TOWER' | 'CLAN_BOSS';
+export type BattleMode = 'CAMPAIGN' | 'BOSS_SELECT' | 'TOWER' | 'CLAN_BOSS' | 'ARENA';
 export type BossId = 'GOLEM_SPD' | 'VENOM_CRIT' | 'WARDEN_VAMP' | 'REAPER_ACC';
 export type Rarity = 'RARE' | 'EPIC' | 'LEGENDARY' | 'MYTHIC';
 export type ItemRarity = 'RARE' | 'EPIC' | 'LEGENDARY' | 'MYTHIC';
@@ -24,6 +24,8 @@ export type CampaignDifficulty = 'NORMAL' | 'HARD' | 'NIGHTMARE';
 
 export const MAX_HERO_LEVEL = 100;
 export const MAX_GEAR_LEVEL = 16;
+export const MAX_ENERGY = 120;
+export const MAX_CB_KEYS = 4;
 
 export const ITEM_RARITY_INFO: Record<
   ItemRarity,
@@ -36,9 +38,9 @@ export const ITEM_RARITY_INFO: Record<
 };
 
 export const BOSS_SHARD_DROP_CHANCES: Record<ShardType, number> = {
-  ANCIENT: 10,
-  VOID: 1,
-  MYTHIC: 0.01
+  ANCIENT: 14,
+  VOID: 2.5,
+  MYTHIC: 0.25
 };
 
 export interface GearSetDef {
@@ -400,7 +402,7 @@ export const SHARD_INFO: Record<ShardType, { label: string; color: string; desc:
   MYTHIC: {
     label: 'Легендарный',
     color: '#fbbf24',
-    desc: 'Эпик 90% • Легенда 10% (Миф. осколок: Эпик 50% • Лег 47% • Миф 3%)'
+    desc: 'Эпик 50% • Легенда 47% • Мифик 3%'
   }
 };
 
@@ -529,8 +531,8 @@ const ARCHETYPES: ArchetypeDef[] = [
     aff: 'FORCE',
     model: 'BORG',
     auraType: 'ATK_PCT',
-    auraValue: 10,
-    auraLabel: 'Аура: +10% ATK команде',
+    auraValue: 12,
+    auraLabel: 'Аура: +12% ATK команде',
     hp: 1950,
     atk: 145,
     def: 130,
@@ -556,8 +558,8 @@ const ARCHETYPES: ArchetypeDef[] = [
     aff: 'MAGIC',
     model: 'SERAPH',
     auraType: 'HP_PCT',
-    auraValue: 12,
-    auraLabel: 'Аура: +12% HP команде',
+    auraValue: 14,
+    auraLabel: 'Аура: +14% HP команде',
     hp: 2100,
     atk: 125,
     def: 125,
@@ -583,8 +585,8 @@ const ARCHETYPES: ArchetypeDef[] = [
     aff: 'SPIRIT',
     model: 'NIX',
     auraType: 'ACC_FLAT',
-    auraValue: 22,
-    auraLabel: 'Аура: +22 ACC команде',
+    auraValue: 25,
+    auraLabel: 'Аура: +25 ACC команде',
     hp: 1750,
     atk: 155,
     def: 105,
@@ -610,8 +612,8 @@ const ARCHETYPES: ArchetypeDef[] = [
     aff: 'FORCE',
     model: 'BASTION',
     auraType: 'HP_PCT',
-    auraValue: 14,
-    auraLabel: 'Аура: +14% HP команде',
+    auraValue: 16,
+    auraLabel: 'Аура: +16% HP команде',
     hp: 2250,
     atk: 125,
     def: 145,
@@ -637,8 +639,8 @@ const ARCHETYPES: ArchetypeDef[] = [
     aff: 'MAGIC',
     model: 'VALKYR',
     auraType: 'SPD_PCT',
-    auraValue: 9,
-    auraLabel: 'Аура: +9% SPD команде',
+    auraValue: 11,
+    auraLabel: 'Аура: +11% SPD команде',
     hp: 1850,
     atk: 140,
     def: 118,
@@ -664,8 +666,8 @@ const ARCHETYPES: ArchetypeDef[] = [
     aff: 'VOID',
     model: 'KELVIN',
     auraType: 'ATK_PCT',
-    auraValue: 13,
-    auraLabel: 'Аура: +13% ATK команде',
+    auraValue: 15,
+    auraLabel: 'Аура: +15% ATK команде',
     hp: 1700,
     atk: 170,
     def: 108,
@@ -690,8 +692,8 @@ const ARCHETYPES: ArchetypeDef[] = [
     aff: 'VOID',
     model: 'MORT',
     auraType: 'ACC_FLAT',
-    auraValue: 26,
-    auraLabel: 'Аура: +26 ACC команде',
+    auraValue: 28,
+    auraLabel: 'Аура: +28 ACC команде',
     hp: 1800,
     atk: 156,
     def: 115,
@@ -717,8 +719,8 @@ const ARCHETYPES: ArchetypeDef[] = [
     aff: 'SPIRIT',
     model: 'VEX',
     auraType: 'SPD_PCT',
-    auraValue: 8,
-    auraLabel: 'Аура: +8% SPD команде',
+    auraValue: 10,
+    auraLabel: 'Аура: +10% SPD команде',
     hp: 1780,
     atk: 158,
     def: 112,
@@ -1430,6 +1432,137 @@ export const createCampaignWave = (
       skills: [
         { id: 'ea1', name: 'Сокрушение', effectHint: '1 цель', description: '', cooldown: 0, currentCooldown: 0, targetType: 'SINGLE_ENEMY', multiplier: 1.8 },
         { id: 'ea2', name: 'Удар Земли', effectHint: 'AOE • Стан', description: '', cooldown: 4, currentCooldown: 0, targetType: 'ALL_ENEMIES', multiplier: 1.6, applyEffect: { type: 'STUN', turns: 1, chance: 48, isDebuff: true } }
+      ]
+    }
+  ];
+};
+
+export const createArenaRivals = (rating: number): BattleUnit[] => {
+  const tier = Math.max(1, Math.floor(rating / 120) + 1);
+  const mult = 1 + (tier - 1) * 0.16;
+  return [
+    {
+      uid: 'ar_1',
+      visualSeed: 12 + tier,
+      name: 'Валькир Арены',
+      role: 'Заливщик',
+      team: 'ENEMY',
+      affinity: 'MAGIC',
+      model: 'VALKYR',
+      color: '#38bdf8',
+      maxHp: Math.round(2300 * mult),
+      currentHp: Math.round(2300 * mult),
+      shieldHp: 0,
+      atk: Math.round(165 * mult),
+      def: 130 + tier * 8,
+      spd: 104 + tier * 2,
+      critRate: 26,
+      critDmg: 62,
+      acc: 30,
+      res: 20,
+      armorPen: 8,
+      poisonPower: 0,
+      bossBonus: 0,
+      controlAcc: 0,
+      turnMeter: 0,
+      effects: [],
+      isDead: false,
+      skills: [
+        { id: 'ara1', name: 'Копьё', effectHint: '1 цель', description: '', cooldown: 0, currentCooldown: 0, targetType: 'SINGLE_ENEMY', multiplier: 1.85 },
+        { id: 'ara2', name: 'Ветер', effectHint: 'Всем • +SPD', description: '', cooldown: 3, currentCooldown: 0, targetType: 'ALL_ALLIES', multiplier: 0, tmChange: 18, applyEffect: { type: 'SPD_UP', turns: 2, chance: 100, isDebuff: false } }
+      ]
+    },
+    {
+      uid: 'ar_2',
+      visualSeed: 45 + tier,
+      name: 'Борг Арены',
+      role: 'Разлом',
+      team: 'ENEMY',
+      affinity: 'FORCE',
+      model: 'BORG',
+      color: '#ef4444',
+      maxHp: Math.round(2550 * mult),
+      currentHp: Math.round(2550 * mult),
+      shieldHp: 0,
+      atk: Math.round(180 * mult),
+      def: 145 + tier * 9,
+      spd: 98 + tier * 2,
+      critRate: 25,
+      critDmg: 65,
+      acc: 32,
+      res: 20,
+      armorPen: 10,
+      poisonPower: 0,
+      bossBonus: 0,
+      controlAcc: 0,
+      turnMeter: 0,
+      effects: [],
+      isDead: false,
+      skills: [
+        { id: 'arb1', name: 'Молот', effectHint: '1 цель', description: '', cooldown: 0, currentCooldown: 0, targetType: 'SINGLE_ENEMY', multiplier: 1.9 },
+        { id: 'arb2', name: 'Разлом', effectHint: 'AOE • -DEF', description: '', cooldown: 3, currentCooldown: 0, targetType: 'ALL_ENEMIES', multiplier: 1.75, applyEffect: { type: 'DEF_DOWN', turns: 2, chance: 75, isDebuff: true } }
+      ]
+    },
+    {
+      uid: 'ar_3',
+      visualSeed: 88 + tier,
+      name: 'Кельвин Арены',
+      role: 'Нюкер',
+      team: 'ENEMY',
+      affinity: 'VOID',
+      model: 'KELVIN',
+      color: '#c084fc',
+      maxHp: Math.round(2150 * mult),
+      currentHp: Math.round(2150 * mult),
+      shieldHp: 0,
+      atk: Math.round(205 * mult),
+      def: 122 + tier * 7,
+      spd: 102 + tier * 2,
+      critRate: 34,
+      critDmg: 75,
+      acc: 28,
+      res: 20,
+      armorPen: 12,
+      poisonPower: 0,
+      bossBonus: 0,
+      controlAcc: 0,
+      turnMeter: 0,
+      effects: [],
+      isDead: false,
+      skills: [
+        { id: 'arc1', name: 'Клинок', effectHint: '1 цель', description: '', cooldown: 0, currentCooldown: 0, targetType: 'SINGLE_ENEMY', multiplier: 2.0 },
+        { id: 'arc2', name: 'Буря', effectHint: 'AOE', description: '', cooldown: 3, currentCooldown: 0, targetType: 'ALL_ENEMIES', multiplier: 1.9 }
+      ]
+    },
+    {
+      uid: 'ar_4',
+      visualSeed: 120 + tier,
+      name: 'Серафим Арены',
+      role: 'Лекарь',
+      team: 'ENEMY',
+      affinity: 'SPIRIT',
+      model: 'SERAPH',
+      color: '#4ade80',
+      maxHp: Math.round(2450 * mult),
+      currentHp: Math.round(2450 * mult),
+      shieldHp: 0,
+      atk: Math.round(150 * mult),
+      def: 138 + tier * 8,
+      spd: 101 + tier * 2,
+      critRate: 20,
+      critDmg: 55,
+      acc: 25,
+      res: 28,
+      armorPen: 5,
+      poisonPower: 0,
+      bossBonus: 0,
+      controlAcc: 0,
+      turnMeter: 0,
+      effects: [],
+      isDead: false,
+      skills: [
+        { id: 'ard1', name: 'Луч', effectHint: '1 цель', description: '', cooldown: 0, currentCooldown: 0, targetType: 'SINGLE_ENEMY', multiplier: 1.8 },
+        { id: 'ard2', name: 'Исцеление', effectHint: 'Всем • Хил', description: '', cooldown: 3, currentCooldown: 0, targetType: 'ALL_ALLIES', multiplier: 0, healPercent: 18 }
       ]
     }
   ];
