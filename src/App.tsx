@@ -6,20 +6,21 @@ import {
   AutoPriority,
   BattleMode,
   BattleUnit,
-  BOSS_PROFILES,
-  BossId,
   buildBattleUnitFromOwned,
   calculateDamage,
   CampaignDifficulty,
+  CB_DIFFICULTY_INFO,
   checkDebuffLanded,
+  ClanBossDifficulty,
   CombatStatEntry,
   createArenaRivals,
   createCampaignWave,
   createClanBossEnemies,
-  createSelectedBossEnemies,
+  createDoomTowerEnemies,
+  createDungeonEnemies,
+  createEmptyGreatHall,
   createStarterArtifacts,
   createStarterRoster,
-  createTowerEnemies,
   DIFFICULTY_INFO,
   generateArtifact,
   GEAR_SET_MAP,
@@ -30,7 +31,7 @@ import {
   getArtifactScaledBonus,
   getEffectiveSpeed,
   getHeroFullStats,
-  getTowerModifier,
+  GreatHallState,
   ITEM_RARITY_INFO,
   ItemRarity,
   MAX_CB_KEYS,
@@ -41,7 +42,6 @@ import {
   pickAutoSkill,
   RARITY_LABELS,
   Rarity,
-  rollBossShardsDrop,
   rollRandomSubStats,
   rollSummonByShard,
   SHARD_INFO,
@@ -58,12 +58,15 @@ interface PopText {
   color: string;
 }
 
+type DungeonKey = 'DRAGON' | 'FIRE_KNIGHT' | 'GOLEM' | 'SPIDER';
+
 interface AccountSaveData {
   stage: number;
   difficulty: CampaignDifficulty;
-  selectedBoss: BossId;
-  bossTier: number;
+  selectedDungeon: DungeonKey;
+  dungeonStage: number;
   towerFloor: number;
+  cbDifficulty: ClanBossDifficulty;
   arenaRating: number;
   silver: number;
   gems: number;
@@ -73,12 +76,14 @@ interface AccountSaveData {
   forgeDust: number;
   ancientShards: number;
   voidShards: number;
-  mythicShards: number;
+  primalShards: number;
+  sacredShards: number;
   bestBossDamage: number;
   roster: OwnedHero[];
   teamPresets: [string[], string[], string[]];
   activePresetIdx: 0 | 1 | 2;
   artifacts: Artifact[];
+  greatHall: GreatHallState;
   summonHistory: SummonLogEntry[];
   contractsDone: number;
   battlesWonCount: number;
@@ -87,9 +92,43 @@ interface AccountSaveData {
   autoSellRare: boolean;
 }
 
-const ACCOUNTS_KEY = 'stickman_raid_accounts_v11';
-const ACTIVE_ACC_KEY = 'stickman_raid_active_acc_v11';
+const ACCOUNTS_KEY = 'stickman_raid_accounts_v12';
+const ACTIVE_ACC_KEY = 'stickman_raid_active_acc_v12';
 const ACCOUNT_NAMES = ['Аккаунт 1', 'Аккаунт 2', 'Аккаунт 3'];
+
+const DUNGEON_META: Record<
+  DungeonKey,
+  { label: string; short: string; mode: BattleMode; color: string; hint: string }
+> = {
+  DRAGON: {
+    label: 'Логово Дракона',
+    short: 'Дракон',
+    mode: 'DUNGEON_DRAGON',
+    color: '#f97316',
+    hint: 'Яды + снятие баффов'
+  },
+  FIRE_KNIGHT: {
+    label: 'Лавовый Рыцарь',
+    short: 'Лава',
+    mode: 'DUNGEON_KNIGHT',
+    color: '#ef4444',
+    hint: 'Сбивай щит 10 ударами'
+  },
+  GOLEM: {
+    label: 'Ледяной Голем',
+    short: 'Голем',
+    mode: 'DUNGEON_GOLEM',
+    color: '#38bdf8',
+    hint: 'Контра при потере HP'
+  },
+  SPIDER: {
+    label: 'Гнездо Паучихи',
+    short: 'Паучиха',
+    mode: 'DUNGEON_SPIDER',
+    color: '#a855f7',
+    hint: 'AOE и Выжигание HP'
+  }
+};
 
 const createDefaultAccountData = (): AccountSaveData => {
   const starterRoster = createStarterRoster();
@@ -97,24 +136,27 @@ const createDefaultAccountData = (): AccountSaveData => {
   return {
     stage: 1,
     difficulty: 'NORMAL',
-    selectedBoss: 'GOLEM_SPD',
-    bossTier: 1,
+    selectedDungeon: 'DRAGON',
+    dungeonStage: 1,
     towerFloor: 1,
+    cbDifficulty: 'NORMAL',
     arenaRating: 1000,
-    silver: 5500,
-    gems: 250,
+    silver: 6500,
+    gems: 300,
     energy: MAX_ENERGY,
     cbKeys: MAX_CB_KEYS,
     skillBooksPool: 6,
-    forgeDust: 120,
+    forgeDust: 140,
     ancientShards: 15,
     voidShards: 8,
-    mythicShards: 4,
+    primalShards: 4,
+    sacredShards: 3,
     bestBossDamage: 0,
     roster: starterRoster,
     teamPresets: [starterIds, starterIds, starterIds],
     activePresetIdx: 0,
     artifacts: createStarterArtifacts(),
+    greatHall: createEmptyGreatHall(),
     summonHistory: [],
     contractsDone: 0,
     battlesWonCount: 0,
@@ -138,7 +180,13 @@ export default function App() {
         Array.isArray(cur.teamPresets) && cur.teamPresets.length === 3
           ? cur.teamPresets
           : [cur.roster.slice(0, 4).map((h) => h.instanceId), [], []];
-      return { activeId, accountsMap: parsedMap, cur, presets };
+      return {
+        activeId,
+        accountsMap: parsedMap,
+        cur,
+        presets,
+        gh: cur.greatHall || createEmptyGreatHall()
+      };
     } catch {
       const fallback = createDefaultAccountData();
       return {
@@ -149,7 +197,8 @@ export default function App() {
           acc_3: createDefaultAccountData()
         },
         cur: fallback,
-        presets: fallback.teamPresets
+        presets: fallback.teamPresets,
+        gh: fallback.greatHall
       };
     }
   }).current();
@@ -167,20 +216,25 @@ export default function App() {
   const [difficulty, setDifficulty] = useState<CampaignDifficulty>(
     initialLoad.cur.difficulty || 'NORMAL'
   );
-  const [campaignWave, setCampaignWave] = useState<1 | 2>(1);
-  const [selectedBoss, setSelectedBoss] = useState<BossId>(initialLoad.cur.selectedBoss);
-  const [bossTier, setBossTier] = useState<number>(initialLoad.cur.bossTier);
-  const [towerFloor, setTowerFloor] = useState<number>(initialLoad.cur.towerFloor);
+  const [campaignWave, setCampaignWave] = useState<1 | 2 | 3>(1);
+  const [selectedDungeon, setSelectedDungeon] = useState<DungeonKey>(
+    initialLoad.cur.selectedDungeon || 'DRAGON'
+  );
+  const [dungeonStage, setDungeonStage] = useState<number>(initialLoad.cur.dungeonStage || 1);
+  const [towerFloor, setTowerFloor] = useState<number>(initialLoad.cur.towerFloor || 1);
+  const [cbDifficulty, setCbDifficulty] = useState<ClanBossDifficulty>(
+    initialLoad.cur.cbDifficulty || 'NORMAL'
+  );
   const [arenaRating, setArenaRating] = useState<number>(initialLoad.cur.arenaRating || 1000);
 
   const [silver, setSilver] = useState<number>(initialLoad.cur.silver);
-  const [gems, setGems] = useState<number>(initialLoad.cur.gems ?? 250);
+  const [gems, setGems] = useState<number>(initialLoad.cur.gems ?? 300);
   const [energy, setEnergy] = useState<number>(initialLoad.cur.energy ?? MAX_ENERGY);
   const [cbKeys, setCbKeys] = useState<number>(initialLoad.cur.cbKeys ?? MAX_CB_KEYS);
   const [skillBooksPool, setSkillBooksPool] = useState<number>(
     initialLoad.cur.skillBooksPool ?? 6
   );
-  const [forgeDust, setForgeDust] = useState<number>(initialLoad.cur.forgeDust ?? 120);
+  const [forgeDust, setForgeDust] = useState<number>(initialLoad.cur.forgeDust ?? 140);
 
   const [contractsDone, setContractsDone] = useState<number>(initialLoad.cur.contractsDone || 0);
   const [battlesWonCount, setBattlesWonCount] = useState<number>(
@@ -192,16 +246,17 @@ export default function App() {
   );
   const [autoSellRare, setAutoSellRare] = useState<boolean>(Boolean(initialLoad.cur.autoSellRare));
 
-  const [ancientShards, setAncientShards] = useState<number>(initialLoad.cur.ancientShards);
-  const [voidShards, setVoidShards] = useState<number>(initialLoad.cur.voidShards);
-  const [mythicShards, setMythicShards] = useState<number>(initialLoad.cur.mythicShards);
+  const [ancientShards, setAncientShards] = useState<number>(initialLoad.cur.ancientShards ?? 15);
+  const [voidShards, setVoidShards] = useState<number>(initialLoad.cur.voidShards ?? 8);
+  const [primalShards, setPrimalShards] = useState<number>(initialLoad.cur.primalShards ?? 4);
+  const [sacredShards, setSacredShards] = useState<number>(initialLoad.cur.sacredShards ?? 3);
   const [selectedShard, setSelectedShard] = useState<ShardType>('ANCIENT');
   const [rarityFilter, setRarityFilter] = useState<'ALL' | Rarity>('ALL');
   const [summonHistory, setSummonHistory] = useState<SummonLogEntry[]>(
     initialLoad.cur.summonHistory || []
   );
 
-  const [bestBossDamage, setBestBossDamage] = useState<number>(initialLoad.cur.bestBossDamage);
+  const [bestBossDamage, setBestBossDamage] = useState<number>(initialLoad.cur.bestBossDamage || 0);
   const [totalBossDamage, setTotalBossDamage] = useState<number>(0);
   const [bossTurnsCount, setBossTurnsCount] = useState<number>(0);
   const [combatStats, setCombatStats] = useState<Record<string, CombatStatEntry>>({});
@@ -217,6 +272,7 @@ export default function App() {
   const [inspectedHeroId, setInspectedHeroId] = useState<string | null>(null);
 
   const [artifacts, setArtifacts] = useState<Artifact[]>(() => initialLoad.cur.artifacts);
+  const [greatHall, setGreatHall] = useState<GreatHallState>(() => initialLoad.gh);
   const [selectedHeroForGear, setSelectedHeroForGear] = useState<string>(
     () => initialLoad.cur.roster[0]?.instanceId ?? ''
   );
@@ -257,9 +313,10 @@ export default function App() {
   const getCurrentSnapshot = (): AccountSaveData => ({
     stage,
     difficulty,
-    selectedBoss,
-    bossTier,
+    selectedDungeon,
+    dungeonStage,
     towerFloor,
+    cbDifficulty,
     arenaRating,
     silver,
     gems,
@@ -269,12 +326,14 @@ export default function App() {
     forgeDust,
     ancientShards,
     voidShards,
-    mythicShards,
+    primalShards,
+    sacredShards,
     bestBossDamage,
     roster,
     teamPresets,
     activePresetIdx,
     artifacts,
+    greatHall,
     summonHistory,
     contractsDone,
     battlesWonCount,
@@ -296,9 +355,10 @@ export default function App() {
     activeAccountId,
     stage,
     difficulty,
-    selectedBoss,
-    bossTier,
+    selectedDungeon,
+    dungeonStage,
     towerFloor,
+    cbDifficulty,
     arenaRating,
     silver,
     gems,
@@ -308,12 +368,14 @@ export default function App() {
     forgeDust,
     ancientShards,
     voidShards,
-    mythicShards,
+    primalShards,
+    sacredShards,
     bestBossDamage,
     roster,
     teamPresets,
     activePresetIdx,
     artifacts,
+    greatHall,
     summonHistory,
     contractsDone,
     battlesWonCount,
@@ -344,25 +406,27 @@ export default function App() {
     setStage(nextData.stage);
     setDifficulty(nextData.difficulty || 'NORMAL');
     setCampaignWave(1);
-    setSelectedBoss(nextData.selectedBoss);
-    setBossTier(nextData.bossTier);
-    setTowerFloor(nextData.towerFloor);
+    setSelectedDungeon(nextData.selectedDungeon || 'DRAGON');
+    setDungeonStage(nextData.dungeonStage || 1);
+    setTowerFloor(nextData.towerFloor || 1);
+    setCbDifficulty(nextData.cbDifficulty || 'NORMAL');
     setArenaRating(nextData.arenaRating ?? 1000);
     setSilver(nextData.silver);
-    setGems(nextData.gems ?? 250);
+    setGems(nextData.gems ?? 300);
     setEnergy(nextData.energy ?? MAX_ENERGY);
     setCbKeys(nextData.cbKeys ?? MAX_CB_KEYS);
     setSkillBooksPool(nextData.skillBooksPool ?? 6);
-    setForgeDust(nextData.forgeDust ?? 120);
+    setForgeDust(nextData.forgeDust ?? 140);
     setContractsDone(nextData.contractsDone || 0);
     setBattlesWonCount(nextData.battlesWonCount || 0);
     setSummonsCount(nextData.summonsCount || 0);
     setClaimedMissionIds(nextData.claimedMissionIds || []);
     setAutoSellRare(Boolean(nextData.autoSellRare));
-    setAncientShards(nextData.ancientShards);
-    setVoidShards(nextData.voidShards);
-    setMythicShards(nextData.mythicShards);
-    setBestBossDamage(nextData.bestBossDamage);
+    setAncientShards(nextData.ancientShards ?? 15);
+    setVoidShards(nextData.voidShards ?? 8);
+    setPrimalShards(nextData.primalShards ?? 4);
+    setSacredShards(nextData.sacredShards ?? 3);
+    setBestBossDamage(nextData.bestBossDamage || 0);
     setRoster(nextData.roster);
     setTeamPresets(
       Array.isArray(nextData.teamPresets) && nextData.teamPresets.length === 3
@@ -371,46 +435,57 @@ export default function App() {
     );
     setActivePresetIdx(nextData.activePresetIdx || 0);
     setArtifacts(nextData.artifacts);
+    setGreatHall(nextData.greatHall || createEmptyGreatHall());
     setSummonHistory(nextData.summonHistory || []);
     setSelectedHeroForGear(nextData.roster[0]?.instanceId ?? '');
     setSummonBanner(`Переключено на профиль: ${targetId.replace('acc_', 'Аккаунт ')}`);
   };
 
-  const getShardCount = (type: ShardType) =>
-    type === 'MYTHIC' ? mythicShards : type === 'VOID' ? voidShards : ancientShards;
+  const getShardCount = (type: ShardType) => {
+    if (type === 'PRIMAL') return primalShards;
+    if (type === 'SACRED') return sacredShards;
+    if (type === 'VOID') return voidShards;
+    return ancientShards;
+  };
 
   const spendShard = (type: ShardType) => {
-    if (type === 'MYTHIC') setMythicShards((s) => Math.max(0, s - 1));
+    if (type === 'PRIMAL') setPrimalShards((s) => Math.max(0, s - 1));
+    else if (type === 'SACRED') setSacredShards((s) => Math.max(0, s - 1));
     else if (type === 'VOID') setVoidShards((s) => Math.max(0, s - 1));
     else setAncientShards((s) => Math.max(0, s - 1));
   };
 
   const grantShard = (type: ShardType, amt = 1) => {
-    if (type === 'MYTHIC') setMythicShards((s) => s + amt);
+    if (type === 'PRIMAL') setPrimalShards((s) => s + amt);
+    else if (type === 'SACRED') setSacredShards((s) => s + amt);
     else if (type === 'VOID') setVoidShards((s) => s + amt);
     else setAncientShards((s) => s + amt);
   };
 
+  const isDungeonMode = (m: BattleMode): m is 'DUNGEON_DRAGON' | 'DUNGEON_GOLEM' | 'DUNGEON_KNIGHT' | 'DUNGEON_SPIDER' =>
+    m === 'DUNGEON_DRAGON' || m === 'DUNGEON_GOLEM' || m === 'DUNGEON_KNIGHT' || m === 'DUNGEON_SPIDER';
+
   const acceptDroppedArtifact = (art: Artifact) => {
     if (autoSellRare && art.rarity === 'RARE') {
-      setSilver((s) => s + 260);
+      setSilver((s) => s + 280);
       setForgeDust((d) => d + 15);
-      return `Авто-продажа Редкой вещи (+260 серебра, +15 пыли)`;
+      return `Авто-продажа Редкой вещи (+280 серебра, +15 пыли)`;
     }
     setArtifacts((prev) => [...prev, art]);
     return `${art.name} [${ITEM_RARITY_INFO[art.rarity].label}]`;
   };
 
-  const recordStat = (uid: string, name: string, dmgAdd: number, healAdd: number) => {
+  const recordStat = (uid: string, name: string, dmgAdd: number, healAdd: number, killAdd = 0) => {
     setCombatStats((prev) => {
-      const cur = prev[uid] || { uid, name, damage: 0, healing: 0 };
+      const cur = prev[uid] || { uid, name, damage: 0, healing: 0, kills: 0 };
       return {
         ...prev,
         [uid]: {
           uid,
           name,
           damage: cur.damage + dmgAdd,
-          healing: cur.healing + healAdd
+          healing: cur.healing + healAdd,
+          kills: cur.kills + killAdd
         }
       };
     });
@@ -461,7 +536,7 @@ export default function App() {
   const summonHero = () => {
     if (getShardCount(selectedShard) <= 0) {
       setSummonBanner(
-        `Нет осколков «${SHARD_INFO[selectedShard].label}»! Возьми их в Магазине, Заданиях или на боссах.`
+        `Нет осколков «${SHARD_INFO[selectedShard].label}»! Возьми их в Магазине, Заданиях или в боях.`
       );
       return;
     }
@@ -483,7 +558,10 @@ export default function App() {
       baseId: template.baseId,
       level: 1,
       rank: startRank,
+      ascension: 0,
       skillBooks: 0,
+      masteryScrolls: 0,
+      capstone: 'NONE',
       autoPriority: 'SMART'
     };
     setRoster((prev) => [...prev, newHero]);
@@ -531,7 +609,7 @@ export default function App() {
     if (roster.length <= 1) return;
     const hero = roster.find((h) => h.instanceId === instanceId);
     if (!hero) return;
-    const stats = getHeroFullStats(hero, artifacts);
+    const stats = getHeroFullStats(hero, artifacts, greatHall);
     const silverGain =
       stats.tpl.rarity === 'MYTHIC'
         ? 2500
@@ -558,7 +636,7 @@ export default function App() {
     );
     setSilver((s) => s + silverGain);
     setForgeDust((d) => d + dustGain);
-    if (stats.tpl.rarity === 'MYTHIC') grantShard('MYTHIC', 1);
+    if (stats.tpl.rarity === 'MYTHIC') grantShard('PRIMAL', 1);
     else if (stats.tpl.rarity === 'LEGENDARY') grantShard('VOID', 1);
     setSummonBanner(
       `Распылён ${stats.tpl.name}: +${silverGain} серебра, +${dustGain} пыли`
@@ -610,7 +688,7 @@ export default function App() {
         : 400;
     if (silver < cost) return;
     setSilver((s) => s - cost);
-    const created = generateArtifact(Math.max(1, bossTier), forgeSetId, forgeSlot, forgeRarity);
+    const created = generateArtifact(Math.max(1, dungeonStage), forgeSetId, forgeSlot, forgeRarity);
     setArtifacts((prev) => [...prev, created]);
     setSummonBanner(`Выковано: ${created.name} [${ITEM_RARITY_INFO[created.rarity].label}]`);
   };
@@ -722,14 +800,14 @@ export default function App() {
   const buildActivePlayerTeam = (preserveHpFrom?: BattleUnit[]): BattleUnit[] => {
     const chosen = roster.filter((h) => teamIds.includes(h.instanceId)).slice(0, 4);
     const list = chosen.length > 0 ? chosen : roster.slice(0, 4);
-    const leaderStats = getHeroFullStats(list[0], artifacts);
+    const leaderStats = getHeroFullStats(list[0], artifacts, greatHall);
     const leaderAura = {
       auraType: leaderStats.tpl.auraType,
       auraValue: leaderStats.tpl.auraValue
     };
 
     return list.map((h, idx) => {
-      const built = buildBattleUnitFromOwned(h, artifacts, idx, leaderAura);
+      const built = buildBattleUnitFromOwned(h, artifacts, idx, leaderAura, greatHall);
       const prevUnit = preserveHpFrom?.find(
         (u) => u.team === 'PLAYER' && u.heroInstanceId === h.instanceId && !u.isDead
       );
@@ -748,7 +826,7 @@ export default function App() {
   const startBattle = (
     selectedMode: BattleMode,
     levelNum = 1,
-    waveNum: 1 | 2 = 1,
+    waveNum: 1 | 2 | 3 = 1,
     carryTeam?: BattleUnit[]
   ) => {
     if (!carryTeam) {
@@ -760,7 +838,11 @@ export default function App() {
         setCbKeys((k) => Math.max(0, k - 1));
       } else {
         const eCost =
-          selectedMode === 'CAMPAIGN' ? 12 : selectedMode === 'ARENA' ? 10 : 14;
+          selectedMode === 'CAMPAIGN'
+            ? DIFFICULTY_INFO[difficulty].energyCost
+            : selectedMode === 'ARENA'
+            ? 10
+            : 14;
         if (energy < eCost) {
           setSummonBanner(`Нужно ${eCost} ⚡ энергии! Пополни энергию в Магазине.`);
           return;
@@ -775,8 +857,8 @@ export default function App() {
       setStage(levelNum);
       setCampaignWave(waveNum);
     }
-    if (selectedMode === 'BOSS_SELECT') setBossTier(levelNum);
-    if (selectedMode === 'TOWER') setTowerFloor(levelNum);
+    if (isDungeonMode(selectedMode)) setDungeonStage(levelNum);
+    if (selectedMode === 'DOOM_TOWER') setTowerFloor(levelNum);
 
     setActiveUid(null);
     setAttackingUid(null);
@@ -793,30 +875,36 @@ export default function App() {
       setCombatStats({});
     }
 
-    const enemies =
-      selectedMode === 'CLAN_BOSS'
-        ? createClanBossEnemies()
-        : selectedMode === 'ARENA'
-        ? createArenaRivals(arenaRating)
-        : selectedMode === 'BOSS_SELECT'
-        ? createSelectedBossEnemies(selectedBoss, levelNum)
-        : selectedMode === 'TOWER'
-        ? createTowerEnemies(levelNum)
-        : createCampaignWave(levelNum, waveNum, difficulty);
+    let enemies: BattleUnit[];
+    if (selectedMode === 'CLAN_BOSS') {
+      enemies = createClanBossEnemies(cbDifficulty);
+    } else if (selectedMode === 'ARENA') {
+      enemies = createArenaRivals(arenaRating);
+    } else if (selectedMode === 'DUNGEON_DRAGON') {
+      enemies = createDungeonEnemies('DRAGON', levelNum);
+    } else if (selectedMode === 'DUNGEON_GOLEM') {
+      enemies = createDungeonEnemies('GOLEM', levelNum);
+    } else if (selectedMode === 'DUNGEON_KNIGHT') {
+      enemies = createDungeonEnemies('FIRE_KNIGHT', levelNum);
+    } else if (selectedMode === 'DUNGEON_SPIDER') {
+      enemies = createDungeonEnemies('SPIDER', levelNum);
+    } else if (selectedMode === 'DOOM_TOWER') {
+      enemies = createDoomTowerEnemies(levelNum);
+    } else {
+      enemies = createCampaignWave(levelNum, waveNum, difficulty);
+    }
 
-    const prof = BOSS_PROFILES.find((b) => b.id === selectedBoss) || BOSS_PROFILES[0];
-    const twMod = getTowerModifier(levelNum);
-    setTargetEnemyUid(enemies[0].uid);
+    setTargetEnemyUid(enemies[0]?.uid || '');
     setLog(
       selectedMode === 'CLAN_BOSS'
-        ? 'Клановый Босс: ярость растёт каждые 3 хода!'
+        ? `Клан-Босс (${CB_DIFFICULTY_INFO[cbDifficulty].label}): ярость растёт каждые 3 хода!`
         : selectedMode === 'ARENA'
         ? `Арена (${arenaRating} оч.) — бой против отряда соперника`
-        : selectedMode === 'BOSS_SELECT'
-        ? `Босс: ${prof.name} (Ур.${levelNum}) • Окно уязвимости каждые 6 ударов`
-        : selectedMode === 'TOWER'
-        ? `Башня Этаж ${levelNum} • ${twMod.label}`
-        : `Кампания (${DIFFICULTY_INFO[difficulty].label}) — Этап ${levelNum} (Волна ${waveNum}/2)`
+        : isDungeonMode(selectedMode)
+        ? `${DUNGEON_META[selectedDungeon].label} — Этаж ${levelNum} (${DUNGEON_META[selectedDungeon].hint})`
+        : selectedMode === 'DOOM_TOWER'
+        ? `Роковая Башня — Этаж ${levelNum}`
+        : `Кампания (${DIFFICULTY_INFO[difficulty].label}) — Этап ${levelNum} (Волна ${waveNum}/3)`
     );
     setUnits([...buildActivePlayerTeam(carryTeam), ...enemies]);
     setScreen('BATTLE');
@@ -830,7 +918,7 @@ export default function App() {
     setGems((g) => g + gemGain);
     grantShard('ANCIENT', 1);
     setSummonBanner(
-      `Контракт выполнен: +${silverGain} серебра, +${gemGain} 💎 и +1 Редкий осколок`
+      `Контракт выполнен: +${silverGain} серебра, +${gemGain} 💎 и +1 Древний осколок`
     );
   };
 
@@ -847,18 +935,14 @@ export default function App() {
     setSummonBanner(`Награда получена: ${label}`);
   };
 
-  const formatShardDropsText = (drops: ShardType[]) => {
-    if (drops.length === 0) return '';
-    return ' • Осколки: ' + drops.map((d) => SHARD_INFO[d].label).join(', ');
-  };
-
   const finishBattleWithResult = (side: 'PLAYER' | 'ENEMY') => {
-    if (mode === 'CAMPAIGN' && side === 'PLAYER' && campaignWave === 1) {
+    if (mode === 'CAMPAIGN' && side === 'PLAYER' && campaignWave < 3) {
       if (busyRef.current) return;
       busyRef.current = true;
-      setLog(`Волна 1/2 зачищена! Переход на Волну 2/2 этапа ${stage}...`);
+      const nextWave = (campaignWave + 1) as 2 | 3;
+      setLog(`Волна ${campaignWave}/3 зачищена! Переход на Волну ${nextWave}/3 этапа ${stage}...`);
       setTimeout(() => {
-        startBattle('CAMPAIGN', stage, 2, unitsRef.current);
+        startBattle('CAMPAIGN', stage, nextWave, unitsRef.current);
       }, 650);
       return;
     }
@@ -889,52 +973,54 @@ export default function App() {
     if (mode === 'CLAN_BOSS') {
       const dmg = totalBossDamageRef.current;
       setBestBossDamage((prev) => Math.max(prev, dmg));
-      const earnedSilver = Math.max(300, Math.round(dmg / 85));
-      const earnedGems = Math.min(80, 15 + Math.floor(dmg / 8000));
-      const rolledShards = rollBossShardsDrop();
-      rolledShards.forEach((sh) => grantShard(sh, 1));
+      const cfg = CB_DIFFICULTY_INFO[cbDifficulty];
+      const earnedSilver = Math.max(300, Math.round((dmg / 85) * cfg.rewardMult));
+      const earnedGems = Math.min(120, Math.round((15 + Math.floor(dmg / 8000)) * cfg.rewardMult));
       setSilver((s) => s + earnedSilver);
       setGems((g) => g + earnedGems);
       setRewardText(
-        `Урон: ${dmg.toLocaleString('ru-RU')} | +${earnedSilver} серебра • +${earnedGems} 💎${formatShardDropsText(rolledShards)}`
+        `${cfg.chestLabel} • Урон: ${dmg.toLocaleString('ru-RU')} | +${earnedSilver} серебра • +${earnedGems} 💎`
       );
       return;
     }
 
-    if (mode === 'BOSS_SELECT') {
-      const prof = BOSS_PROFILES.find((b) => b.id === selectedBoss) || BOSS_PROFILES[0];
+    if (isDungeonMode(mode)) {
       if (side === 'PLAYER') {
-        const drop = generateArtifact(bossTier, prof.dropSet);
+        const setPool: GearSetId[] =
+          mode === 'DUNGEON_DRAGON'
+            ? ['SET_01', 'SET_04', 'SET_20']
+            : mode === 'DUNGEON_KNIGHT'
+            ? ['SET_08', 'SET_09', 'SET_13']
+            : mode === 'DUNGEON_GOLEM'
+            ? ['SET_05', 'SET_06', 'SET_10']
+            : ['SET_02', 'SET_03', 'SET_11'];
+        const pickedSet = setPool[Math.floor(Math.random() * setPool.length)];
+        const drop = generateArtifact(dungeonStage, pickedSet);
         const dropLabel = acceptDroppedArtifact(drop);
-        const earnedSilver = 450 + bossTier * 160;
-        const earnedGems = 15 + bossTier * 3;
-        const rolledShards = rollBossShardsDrop();
-        rolledShards.forEach((sh) => grantShard(sh, 1));
+        const earnedSilver = 450 + dungeonStage * 160;
+        const earnedGems = 15 + dungeonStage * 3;
         setSilver((s) => s + earnedSilver);
         setGems((g) => g + earnedGems);
+        setDungeonStage((st) => Math.min(25, st + 1));
         setRewardText(
-          `Дроп: ${dropLabel} • +${earnedSilver} серебра • +${earnedGems} 💎${formatShardDropsText(rolledShards)}`
+          `Дроп: ${dropLabel} • +${earnedSilver} серебра • +${earnedGems} 💎`
         );
       } else {
-        setRewardText('Босс оказался сильнее — качни уровень, сеты и рейдовые статы');
+        setRewardText('Босс подземелья оказался сильнее — качни уровень, сеты и меткость');
       }
       return;
     }
 
-    if (mode === 'TOWER') {
+    if (mode === 'DOOM_TOWER') {
       if (side === 'PLAYER') {
-        const earnedSilver = 400 + towerFloor * 150;
-        const earnedGems = 20 + towerFloor * 2;
-        const rolledShards = rollBossShardsDrop();
-        rolledShards.forEach((sh) => grantShard(sh, 1));
+        const earnedSilver = 450 + towerFloor * 160;
+        const earnedGems = 20 + towerFloor * 3;
         setSilver((s) => s + earnedSilver);
         setGems((g) => g + earnedGems);
-        setTowerFloor((f) => Math.min(20, f + 1));
-        setRewardText(
-          `Этаж пройден! +${earnedSilver} серебра • +${earnedGems} 💎${formatShardDropsText(rolledShards)}`
-        );
+        setTowerFloor((f) => Math.min(50, f + 1));
+        setRewardText(`Этаж Башни пройден! +${earnedSilver} серебра • +${earnedGems} 💎`);
       } else {
-        setRewardText('На этом этаже Башни нужен более высокий урон или контроль');
+        setRewardText('На этом этаже Роковой Башни нужен более высокий урон или контроль');
       }
       return;
     }
@@ -943,14 +1029,10 @@ export default function App() {
       const diffMult = DIFFICULTY_INFO[difficulty].rewardMult;
       const earnedSilver = Math.round((550 + stage * 230) * diffMult);
       const earnedGems = Math.round((15 + stage * 3) * diffMult);
-      const rolledShards = rollBossShardsDrop();
-      rolledShards.forEach((sh) => grantShard(sh, 1));
       setSilver((s) => s + earnedSilver);
       setGems((g) => g + earnedGems);
-      setStage((st) => Math.min(10, st + 1));
-      setRewardText(
-        `Этап зачищен! +${earnedSilver} серебра • +${earnedGems} 💎${formatShardDropsText(rolledShards)}`
-      );
+      setStage((st) => Math.min(12, st + 1));
+      setRewardText(`Этап зачищен! +${earnedSilver} серебра • +${earnedGems} 💎`);
     } else {
       setRewardText('Прокачай героев, надень шмот или смени состав пачки');
     }
@@ -1004,7 +1086,6 @@ export default function App() {
     if (busyRef.current) return;
     let stunned = false;
     let diedPoison = false;
-    const twMod = mode === 'TOWER' ? getTowerModifier(towerFloor).type : undefined;
 
     setUnits((prev) =>
       prev.map((u) => {
@@ -1021,21 +1102,32 @@ export default function App() {
           if (nextCount % 3 === 0) {
             addPop(u.uid, 'ЯРОСТЬ КБ!', '#f43f5e');
           }
-          nextAtk = Math.round(230 * (1 + Math.floor(nextCount / 3) * 0.12));
+          nextAtk = Math.round(
+            CB_DIFFICULTY_INFO[cbDifficulty].atk * (1 + Math.floor(nextCount / 3) * 0.12)
+          );
         }
 
         const poisons = u.effects.filter((e) => e.type === 'POISON').length;
         if (poisons > 0) {
           const hasDefDown = u.effects.some((e) => e.type === 'DEF_DOWN');
           const vexBonus = hasDefDown ? 1.2 : 1;
-          const poisBonus =
-            1 + (u.poisonPower || 0) / 100 + (twMod === 'POISON_BOOST' ? 0.35 : 0);
+          const poisBonus = 1 + (u.poisonPower || 0) / 100;
           const dmg = Math.round(u.maxHp * 0.05 * poisons * vexBonus * poisBonus);
           hp = Math.max(0, hp - dmg);
           if (u.team === 'ENEMY') {
             setTotalBossDamage((d) => d + dmg);
           }
           addPop(u.uid, `-${dmg} ЯД`, '#84cc16');
+        }
+
+        const burns = u.effects.filter((e) => e.type === 'HP_BURN').length;
+        if (burns > 0 && hp > 0) {
+          const burnDmg = Math.round(u.maxHp * 0.04 * burns);
+          hp = Math.max(0, hp - burnDmg);
+          if (u.team === 'ENEMY') {
+            setTotalBossDamage((d) => d + burnDmg);
+          }
+          addPop(u.uid, `-${burnDmg} ОЖОГ`, '#fb923c');
         }
 
         if (hp <= 0) {
@@ -1057,9 +1149,9 @@ export default function App() {
           recordStat(u.uid, u.name, 0, shieldAmt);
         }
 
-        if (u.effects.some((e) => e.type === 'STUN')) {
+        if (u.effects.some((e) => e.type === 'STUN' || e.type === 'FREEZE')) {
           stunned = true;
-          addPop(u.uid, 'СТАН!', '#f59e0b');
+          addPop(u.uid, 'КОНТРОЛЬ!', '#f59e0b');
         }
 
         const updatedEffects = u.effects
@@ -1087,12 +1179,12 @@ export default function App() {
 
     setTimeout(() => {
       if (diedPoison) {
-        setLog('Боец погиб от яда!');
+        setLog('Боец погиб от периодического урона!');
         setActiveUid(null);
         return;
       }
       if (stunned) {
-        setLog('Пропуск хода (Оглушение)');
+        setLog('Пропуск хода (Контроль)');
         finishTurn(uid);
         return;
       }
@@ -1121,7 +1213,6 @@ export default function App() {
     busyRef.current = true;
     setAttackingUid(caster.uid);
     setLog(`${caster.name}: «${skill.name}»`);
-    const twMod = mode === 'TOWER' ? getTowerModifier(towerFloor).type : undefined;
 
     setTimeout(() => {
       setUnits((prev) => {
@@ -1215,7 +1306,13 @@ export default function App() {
           const bonusDebuffChance = caster.heroInstanceId?.includes('borg') ? 12 : 0;
 
           for (let i = 0; i < hits; i++) {
-            const res = calculateDamage(caster, next, skill.multiplier, twMod);
+            const res = calculateDamage(
+              caster,
+              next,
+              skill.multiplier,
+              skill.scaling,
+              skill.ignoreDefPct || 0
+            );
             totalDmg += res.damage;
             if (res.isCrit) {
               crit = true;
@@ -1250,6 +1347,16 @@ export default function App() {
             }
           }
 
+          if (
+            next.bossMechanics === 'FIRE_KNIGHT' &&
+            (next.bossShieldHits || 0) > 0 &&
+            caster.team === 'PLAYER'
+          ) {
+            const leftShield = Math.max(0, (next.bossShieldHits || 0) - hits);
+            next = { ...next, bossShieldHits: leftShield };
+            addPop(next.uid, leftShield === 0 ? 'ЩИТ СБИТ!' : `ЩИТ -${hits}`, '#f97316');
+          }
+
           if (skill.detonatePoisons) {
             const poisonCount = next.effects.filter((e) => e.type === 'POISON').length;
             if (poisonCount > 0) {
@@ -1269,16 +1376,6 @@ export default function App() {
 
           const dmgResult = applyDamageWithShield(next, totalDmg);
           totalDealtByCaster += totalDmg;
-
-          let nextHitCounter = next.hitCounter || 0;
-          let nextVulnTurns = next.vulnerableTurns || 0;
-          if (next.isBoss) {
-            nextHitCounter += 1;
-            if (nextHitCounter % 6 === 0) {
-              nextVulnTurns = 1;
-              addPop(next.uid, 'УЯЗВИМОСТЬ!', '#facc15');
-            }
-          }
 
           if (caster.team === 'PLAYER' && next.team === 'ENEMY') {
             setTotalBossDamage((d) => d + dmgResult.actualHpLoss);
@@ -1303,8 +1400,6 @@ export default function App() {
 
           return {
             ...next,
-            hitCounter: nextHitCounter,
-            vulnerableTurns: nextVulnTurns,
             currentHp: finalHp,
             shieldHp: dmgResult.newShield,
             isDead: finalHp <= 0,
@@ -1362,7 +1457,7 @@ export default function App() {
     ? roster.find((h) => h.instanceId === inspectedHeroId) || null
     : null;
   const inspectedHeroFull = inspectedHeroObj
-    ? getHeroFullStats(inspectedHeroObj, artifacts)
+    ? getHeroFullStats(inspectedHeroObj, artifacts, greatHall)
     : null;
 
   const renderInspectModal = () => {
@@ -1503,7 +1598,7 @@ export default function App() {
           </div>
 
           <div style={{ fontWeight: 900, color: '#4ade80', marginBottom: 4 }}>
-            Надето предметов ({inspectedHeroFull.equipped.length}/7)
+            Надето предметов ({inspectedHeroFull.equipped.length}/9)
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
             {inspectedHeroFull.equipped.length === 0 ? (
@@ -1560,7 +1655,7 @@ export default function App() {
         title: 'Выполнено контрактов (2)',
         cur: contractsDone,
         target: 2,
-        rewardLabel: '+1 Эпический осколок, +60 ⚡',
+        rewardLabel: '+1 Тёмный осколок, +60 ⚡',
         apply: () => {
           grantShard('VOID', 1);
           setEnergy((e) => Math.min(MAX_ENERGY, e + 60));
@@ -1640,7 +1735,7 @@ export default function App() {
           >
             <div style={{ fontWeight: 900, fontSize: 11, color: '#4ade80' }}>Энергия и ключи</div>
             <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 3 }}>
-              Быстрая заправка для походов в Кампанию, Боссов, Башню и на Кланового Босса.
+              Заправка для Кампании, Подземелий, Башни и Кланового Босса.
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 8 }}>
               <button
@@ -1704,7 +1799,7 @@ export default function App() {
                 onClick={() => {
                   setGems((g) => g - 60);
                   grantShard('ANCIENT', 3);
-                  setSummonBanner('Куплено +3 Редких (Древних) осколка!');
+                  setSummonBanner('Куплено +3 Древних осколка!');
                 }}
                 style={{
                   background: '#1e293b',
@@ -1717,14 +1812,14 @@ export default function App() {
                   opacity: gems < 60 ? 0.5 : 1
                 }}
               >
-                +3 Редких осколка (60 💎)
+                +3 Древних осколка (60 💎)
               </button>
               <button
                 disabled={gems < 120}
                 onClick={() => {
                   setGems((g) => g - 120);
                   grantShard('VOID', 2);
-                  setSummonBanner('Куплено +2 Эпических осколка!');
+                  setSummonBanner('Куплено +2 Тёмных осколка!');
                 }}
                 style={{
                   background: '#1e293b',
@@ -1737,18 +1832,18 @@ export default function App() {
                   opacity: gems < 120 ? 0.5 : 1
                 }}
               >
-                +2 Эпических осколка (120 💎)
+                +2 Тёмных осколка (120 💎)
               </button>
               <button
                 disabled={gems < 220}
                 onClick={() => {
                   setGems((g) => g - 220);
-                  grantShard('MYTHIC', 1);
-                  setSummonBanner('Куплен +1 Легендарный осколок!');
+                  grantShard('PRIMAL', 1);
+                  setSummonBanner('Куплен +1 Первозданный осколок!');
                 }}
                 style={{
                   background: '#1e293b',
-                  color: '#fbbf24',
+                  color: '#f43f5e',
                   border: '1px solid #334155',
                   borderRadius: 7,
                   padding: '5px 8px',
@@ -1757,7 +1852,7 @@ export default function App() {
                   opacity: gems < 220 ? 0.5 : 1
                 }}
               >
-                +1 Легендарный осколок (220 💎)
+                +1 Первозданный осколок (220 💎)
               </button>
             </div>
           </div>
@@ -1918,18 +2013,21 @@ export default function App() {
         if (typeof parsed.arenaRating === 'number') setArenaRating(parsed.arenaRating);
         if (typeof parsed.ancientShards === 'number') setAncientShards(parsed.ancientShards);
         if (typeof parsed.voidShards === 'number') setVoidShards(parsed.voidShards);
-        if (typeof parsed.mythicShards === 'number') setMythicShards(parsed.mythicShards);
+        if (typeof parsed.primalShards === 'number') setPrimalShards(parsed.primalShards);
+        if (typeof parsed.sacredShards === 'number') setSacredShards(parsed.sacredShards);
         if (typeof parsed.stage === 'number') setStage(parsed.stage);
         if (parsed.difficulty) setDifficulty(parsed.difficulty);
-        if (parsed.selectedBoss) setSelectedBoss(parsed.selectedBoss);
-        if (typeof parsed.bossTier === 'number') setBossTier(parsed.bossTier);
+        if (parsed.selectedDungeon) setSelectedDungeon(parsed.selectedDungeon);
+        if (typeof parsed.dungeonStage === 'number') setDungeonStage(parsed.dungeonStage);
         if (typeof parsed.towerFloor === 'number') setTowerFloor(parsed.towerFloor);
+        if (parsed.cbDifficulty) setCbDifficulty(parsed.cbDifficulty);
         if (typeof parsed.bestBossDamage === 'number') setBestBossDamage(parsed.bestBossDamage);
         if (Array.isArray(parsed.roster) && parsed.roster.length > 0) setRoster(parsed.roster);
         if (Array.isArray(parsed.teamPresets) && parsed.teamPresets.length === 3) {
           setTeamPresets(parsed.teamPresets);
         }
         if (Array.isArray(parsed.artifacts)) setArtifacts(parsed.artifacts);
+        if (parsed.greatHall) setGreatHall(parsed.greatHall);
         if (Array.isArray(parsed.summonHistory)) setSummonHistory(parsed.summonHistory);
         setBackupStatus('Прогресс успешно загружен в активный аккаунт!');
       } catch {
@@ -2046,7 +2144,7 @@ export default function App() {
 
   if (screen === 'GEAR') {
     const targetHero = roster.find((h) => h.instanceId === selectedHeroForGear) || roster[0];
-    const heroFull = getHeroFullStats(targetHero, artifacts);
+    const heroFull = getHeroFullStats(targetHero, artifacts, greatHall);
     const forgeCost =
       forgeRarity === 'MYTHIC'
         ? 2000
@@ -2102,7 +2200,7 @@ export default function App() {
               ← Меню
             </button>
             <span style={{ fontWeight: 900, fontSize: 12 }}>
-              КУЗНИЦА (50 СЕТОВ) • СЛОТЫ И БИЖУТЕРИЯ
+              КУЗНИЦА (20 СЕТОВ) • СЛОТЫ И БИЖУТЕРИЯ
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
@@ -2260,7 +2358,7 @@ export default function App() {
 
         <div style={{ display: 'flex', gap: 5, marginBottom: 5, overflowX: 'auto' }}>
           {roster.map((h) => {
-            const s = getHeroFullStats(h, artifacts);
+            const s = getHeroFullStats(h, artifacts, greatHall);
             const active = h.instanceId === targetHero.instanceId;
             return (
               <button
@@ -2277,7 +2375,7 @@ export default function App() {
                   whiteSpace: 'nowrap'
                 }}
               >
-                {s.tpl.name} (Ур.{h.level} • {s.equipped.length}/7)
+                {s.tpl.name} (Ур.{h.level} • {s.equipped.length}/9)
               </button>
             );
           })}
@@ -2526,18 +2624,12 @@ export default function App() {
 
   if (screen === 'MENU') {
     const teamHeroes = roster.filter((h) => teamIds.includes(h.instanceId)).slice(0, 4);
-    const teamStatsList = teamHeroes.map((h) => getHeroFullStats(h, artifacts));
+    const teamStatsList = teamHeroes.map((h) => getHeroFullStats(h, artifacts, greatHall));
     const leaderFull = teamStatsList[0] || null;
-    const totalMissingSlots = teamStatsList.reduce((acc, item) => acc + item.missingSlotsCount, 0);
-    const totalIncompleteSets = teamStatsList.reduce(
-      (acc, item) => acc + item.incompleteSetsCount,
-      0
-    );
     const activeTeamNames = teamStatsList.map(
       (s, i) => `${s.tpl.name} (${teamHeroes[i].level} ур.)`
     );
-
-    const curBossProf = BOSS_PROFILES.find((b) => b.id === selectedBoss) || BOSS_PROFILES[0];
+    const curDung = DUNGEON_META[selectedDungeon];
 
     return (
       <div
@@ -2646,12 +2738,6 @@ export default function App() {
             >
               {leaderFull ? `${leaderFull.tpl.auraLabel} • ` : ''}
               Пачка {activePresetIdx + 1} ({activeTeamNames.length}/4): {activeTeamNames.join(', ')}
-              {(totalMissingSlots > 0 || totalIncompleteSets > 0) && (
-                <span style={{ color: '#fbbf24' }}>
-                  {' '}
-                  • Пустых слотов: {totalMissingSlots}, неполных сетов: {totalIncompleteSets}
-                </span>
-              )}
             </div>
           </div>
 
@@ -2676,7 +2762,7 @@ export default function App() {
                 fontWeight: 900
               }}
             >
-              Герои (300)
+              Герои
             </button>
             <button
               onClick={() => setScreen('GEAR')}
@@ -2749,7 +2835,8 @@ export default function App() {
           <span style={{ color: '#fde047' }}>✨ {forgeDust}</span>
           <span style={{ color: '#38bdf8' }}>🔹 {ancientShards}</span>
           <span style={{ color: '#c084fc' }}>🟣 {voidShards}</span>
-          <span style={{ color: '#fbbf24' }}>🟡 {mythicShards}</span>
+          <span style={{ color: '#f43f5e' }}>🔴 {primalShards}</span>
+          <span style={{ color: '#fbbf24' }}>🟡 {sacredShards}</span>
         </div>
 
         {summonBanner && (
@@ -2794,7 +2881,7 @@ export default function App() {
             <div>
               <div style={{ fontSize: 11, fontWeight: 900, color: '#fbbf24' }}>КАМПАНИЯ</div>
               <div style={{ display: 'flex', gap: 2, marginTop: 3, flexWrap: 'wrap' }}>
-                {(['NORMAL', 'HARD', 'NIGHTMARE'] as CampaignDifficulty[]).map((df) => (
+                {(['NORMAL', 'HARD', 'BRUTAL', 'NIGHTMARE'] as CampaignDifficulty[]).map((df) => (
                   <button
                     key={df}
                     onClick={() => setDifficulty(df)}
@@ -2813,7 +2900,7 @@ export default function App() {
                 ))}
               </div>
               <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 4 }}>
-                Этап {stage}/10 • 12 ⚡
+                Этап {stage}/12 • {DIFFICULTY_INFO[difficulty].energyCost} ⚡
               </div>
             </div>
             <button
@@ -2845,32 +2932,32 @@ export default function App() {
             }}
           >
             <div>
-              <div style={{ fontSize: 11, fontWeight: 900, color: '#38bdf8' }}>БОССЫ</div>
+              <div style={{ fontSize: 11, fontWeight: 900, color: '#38bdf8' }}>ПОДЗЕМЕЛЬЯ</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 2, marginTop: 3 }}>
-                {BOSS_PROFILES.map((bp) => (
+                {(Object.keys(DUNGEON_META) as DungeonKey[]).map((dk) => (
                   <button
-                    key={bp.id}
-                    onClick={() => setSelectedBoss(bp.id)}
+                    key={dk}
+                    onClick={() => setSelectedDungeon(dk)}
                     style={{
-                      background: selectedBoss === bp.id ? bp.color : '#0f172a',
-                      color: selectedBoss === bp.id ? '#090d16' : '#cbd5e1',
-                      border: `1px solid ${bp.color}88`,
+                      background: selectedDungeon === dk ? DUNGEON_META[dk].color : '#0f172a',
+                      color: selectedDungeon === dk ? '#090d16' : '#cbd5e1',
+                      border: `1px solid ${DUNGEON_META[dk].color}88`,
                       borderRadius: 5,
                       padding: '1px 4px',
                       fontSize: 8,
                       fontWeight: 900
                     }}
                   >
-                    {bp.name.split(' ')[0]}
+                    {DUNGEON_META[dk].short}
                   </button>
                 ))}
               </div>
               <div style={{ fontSize: 8, color: '#fbbf24', marginTop: 3 }}>
-                {curBossProf.lootLabel} (Ур.{bossTier} • 14 ⚡)
+                {curDung.label} (Эт.{dungeonStage} • 14 ⚡)
               </div>
             </div>
             <button
-              onClick={() => startBattle('BOSS_SELECT', bossTier)}
+              onClick={() => startBattle(curDung.mode, dungeonStage)}
               style={{
                 marginTop: 6,
                 background: '#38bdf8',
@@ -2882,7 +2969,7 @@ export default function App() {
                 fontSize: 9
               }}
             >
-              БИТЬ БОССА
+              В ПОДЗЕМЕЛЬЕ
             </button>
           </div>
 
@@ -2900,14 +2987,14 @@ export default function App() {
             <div>
               <div style={{ fontSize: 11, fontWeight: 900, color: '#c084fc' }}>БАШНЯ</div>
               <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 2 }}>
-                Этаж {towerFloor}/20 • 14 ⚡
+                Этаж {towerFloor}/50 • 14 ⚡
               </div>
               <div style={{ fontSize: 8, color: '#94a3b8', marginTop: 2 }}>
-                {getTowerModifier(towerFloor).label}
+                {towerFloor % 5 === 0 ? 'Босс Этажа!' : 'Восхождение в Башне'}
               </div>
             </div>
             <button
-              onClick={() => startBattle('TOWER', towerFloor)}
+              onClick={() => startBattle('DOOM_TOWER', towerFloor)}
               style={{
                 marginTop: 6,
                 background: '#c084fc',
@@ -2973,8 +3060,8 @@ export default function App() {
           >
             <div>
               <div style={{ fontSize: 11, fontWeight: 900, color: '#f43f5e' }}>КЛАН БОСС</div>
-              <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 2 }}>
-                Рекорд: {bestBossDamage.toLocaleString('ru-RU')}
+              <div style={{ fontSize: 8, color: '#fbbf24', marginTop: 2 }}>
+                {CB_DIFFICULTY_INFO[cbDifficulty].label} • Рекорд: {bestBossDamage.toLocaleString('ru-RU')}
               </div>
               <div style={{ fontSize: 8, color: '#94a3b8', marginTop: 2 }}>
                 Ключей: {cbKeys}/{MAX_CB_KEYS} • Ярость /3 ход
@@ -2999,8 +3086,7 @@ export default function App() {
         </div>
 
         <div style={{ fontSize: 9, color: '#64748b', textAlign: 'center' }}>
-          50 улучшений: 6 валют и ресурсов • Арена • Миссии и магазин • Книги навыков • Перековка за
-          пыль • 300 героев
+          Синхронизировано с battleData.ts • Кампания • 4 Подземелья • Башня • Арена • Клан-Босс
         </div>
       </div>
     );
@@ -3011,7 +3097,7 @@ export default function App() {
       rarityFilter === 'ALL'
         ? roster
         : roster.filter((h) => {
-            const s = getHeroFullStats(h, artifacts);
+            const s = getHeroFullStats(h, artifacts, greatHall);
             return s.tpl.rarity === rarityFilter;
           });
 
@@ -3057,13 +3143,13 @@ export default function App() {
               ← Меню
             </button>
             <span style={{ fontWeight: 900, fontSize: 12 }}>
-              РОСТЕР ({roster.length} открыто / 300) • Пачка {activePresetIdx + 1}: {teamIds.length}
-              /4 • 📘 {skillBooksPool}
+              РОСТЕР ({roster.length} открыто) • Пачка {activePresetIdx + 1}: {teamIds.length}/4 •
+              📘 {skillBooksPool}
             </span>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            {(['ANCIENT', 'VOID', 'MYTHIC'] as ShardType[]).map((sh) => {
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+            {(['ANCIENT', 'VOID', 'PRIMAL', 'SACRED'] as ShardType[]).map((sh) => {
               const active = selectedShard === sh;
               return (
                 <button
@@ -3079,7 +3165,7 @@ export default function App() {
                     fontWeight: 900
                   }}
                 >
-                  {SHARD_INFO[sh].label} ({getShardCount(sh)})
+                  {SHARD_INFO[sh].short} ({getShardCount(sh)})
                 </button>
               );
             })}
@@ -3161,7 +3247,7 @@ export default function App() {
           }}
         >
           {visibleRoster.map((h) => {
-            const stats = getHeroFullStats(h, artifacts);
+            const stats = getHeroFullStats(h, artifacts, greatHall);
             const rarityInfo = RARITY_LABELS[stats.tpl.rarity];
             const prio: AutoPriority = h.autoPriority || 'SMART';
             const inTeam = teamIds.includes(h.instanceId);
@@ -3218,7 +3304,7 @@ export default function App() {
                       </span>
                     </div>
                     <div style={{ fontSize: 9, color: '#94a3b8' }}>
-                      {stats.tpl.role} • Слот {stats.equipped.length}/7 • Книги +{h.skillBooks || 0}/8
+                      {stats.tpl.role} • Слот {stats.equipped.length}/9 • Книги +{h.skillBooks || 0}/8
                     </div>
                     <div style={{ fontSize: 9, color: '#cbd5e1', marginTop: 1 }}>
                       HP {stats.maxHp} • ATK {stats.atk} • DEF {stats.def} • SPD {stats.spd} •
@@ -3430,11 +3516,11 @@ export default function App() {
                 )})`
               : mode === 'ARENA'
               ? `АРЕНА (${arenaRating})`
-              : mode === 'BOSS_SELECT'
-              ? `БОСС УР.${bossTier}`
-              : mode === 'TOWER'
+              : isDungeonMode(mode)
+              ? `${DUNGEON_META[selectedDungeon].short} ЭТ.${dungeonStage}`
+              : mode === 'DOOM_TOWER'
               ? `БАШНЯ ${towerFloor}`
-              : `ЭТАП ${stage} (${campaignWave}/2)`}
+              : `ЭТАП ${stage} (${campaignWave}/3)`}
           </span>
           <div style={{ display: 'flex', gap: 3, alignItems: 'center' }}>
             {turnQueue.map((tu) => (
@@ -3503,11 +3589,13 @@ export default function App() {
                 mode,
                 mode === 'CAMPAIGN' && winner === 'PLAYER'
                   ? Math.max(1, stage - 1)
-                  : mode === 'TOWER' && winner === 'PLAYER'
+                  : mode === 'DOOM_TOWER' && winner === 'PLAYER'
                   ? Math.max(1, towerFloor - 1)
-                  : mode === 'BOSS_SELECT'
-                  ? bossTier
-                  : mode === 'TOWER'
+                  : isDungeonMode(mode) && winner === 'PLAYER'
+                  ? Math.max(1, dungeonStage - 1)
+                  : isDungeonMode(mode)
+                  ? dungeonStage
+                  : mode === 'DOOM_TOWER'
                   ? towerFloor
                   : stage,
                 1
@@ -3722,7 +3810,11 @@ export default function App() {
                 onClick={() =>
                   startBattle(
                     mode,
-                    mode === 'BOSS_SELECT' ? bossTier : mode === 'TOWER' ? towerFloor : stage,
+                    isDungeonMode(mode)
+                      ? dungeonStage
+                      : mode === 'DOOM_TOWER'
+                      ? towerFloor
+                      : stage,
                     1
                   )
                 }
@@ -3738,8 +3830,10 @@ export default function App() {
               >
                 {mode === 'CAMPAIGN' && winner === 'PLAYER'
                   ? `Этап ${stage}`
-                  : mode === 'TOWER' && winner === 'PLAYER'
+                  : mode === 'DOOM_TOWER' && winner === 'PLAYER'
                   ? `Этаж ${towerFloor}`
+                  : isDungeonMode(mode) && winner === 'PLAYER'
+                  ? `Этаж ${dungeonStage}`
                   : 'Ещё раз'}
               </button>
               <button
@@ -3749,11 +3843,13 @@ export default function App() {
                     mode,
                     mode === 'CAMPAIGN' && winner === 'PLAYER'
                       ? Math.max(1, stage - 1)
-                      : mode === 'TOWER' && winner === 'PLAYER'
+                      : mode === 'DOOM_TOWER' && winner === 'PLAYER'
                       ? Math.max(1, towerFloor - 1)
-                      : mode === 'BOSS_SELECT'
-                      ? bossTier
-                      : mode === 'TOWER'
+                      : isDungeonMode(mode) && winner === 'PLAYER'
+                      ? Math.max(1, dungeonStage - 1)
+                      : isDungeonMode(mode)
+                      ? dungeonStage
+                      : mode === 'DOOM_TOWER'
                       ? towerFloor
                       : stage,
                     1
